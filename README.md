@@ -1,4 +1,4 @@
-# 🎓 Certifica - Sistema de Emissão de Certificados (Projeto Grael)
+# 🎓 Certifica - Sistema de Emissão de Certificados
 
 O **Certifica** é uma ferramenta desenvolvida em Python utilizando **Streamlit** e **ReportLab** para automatizar a geração de certificados em lote a partir de dados consolidados em planilhas Excel (.xlsx). O sistema desenha dinamicamente tabelas de disciplinas cursadas, atribui assinaturas digitais de instrutores e acopla o conteúdo por cima de um modelo de fundo.
 

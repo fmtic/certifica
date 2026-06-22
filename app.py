@@ -122,6 +122,7 @@ if arquivo_upload is not None:
         df = pd.read_excel(arquivo_upload)
         df.columns = df.columns.str.strip()
         df = df.dropna(subset=['EDUCANDO'])
+        df = df[df['EDUCANDO'].astype(str).str.strip().str.upper() != 'TOTAL']
 
         st.success(f"📊 Sucesso! {len(df)} registros de alunos encontrados.")
 

@@ -5,6 +5,8 @@ Todo o layout é calculado proporcionalmente ao tamanho escolhido.
 """
 import os
 import io
+import re
+import unicodedata
 import pandas as pd
 from reportlab.lib.pagesizes import A3, A4, A5, LETTER, landscape
 from reportlab.pdfgen import canvas
@@ -18,6 +20,8 @@ import constants
 COR_NOME  = colors.HexColor('#004b8d')
 COR_TEXTO = colors.HexColor('#333333')
 COR_TH    = colors.HexColor('#004b8d')
+
+STATUS_CERTIFICADO = {'APROVADO', 'CONCLUINTE', 'PARTICIPANTE'}
 
 # ── Tamanhos disponíveis ──────────────────────────────────────────────────────
 TAMANHOS_DISPONIVEIS = {
@@ -48,7 +52,7 @@ def _layout(W: float, H: float) -> dict:
 
     return {
         # Nome do aluno
-        'safe_center':   W * 0.570,          # centro horizontal seguro (pós-logo)
+        'safe_center':   W * 0.500,          # centro horizontal da área impressa
         'safe_width':    W * 0.760,          # largura máxima do nome
         'y_nome':        H * 0.773,
 
@@ -58,11 +62,11 @@ def _layout(W: float, H: float) -> dict:
         'font_corpo':    max(9, int(H * 0.024)),
 
         # Tabela
-        'table_left':    W * 0.202,
+        'table_left':    (W - table_w) / 2,
         'col_w':         col_w,
         'font_th':       max(8, int(H * 0.021)),
         'font_tc':       max(8, int(H * 0.021)),
-        'row_h':         H * 0.097,
+        'row_h':         H * 0.068,
         'sig_max_w':     W * 0.107,
         'sig_max_h':     H * 0.054,
         'gap_txt_tab':   H * 0.050,
@@ -84,13 +88,63 @@ def _font_nome(nome: str, max_w: float, font_max: int) -> int:
     return 10
 
 
+def _sem_acentos(txt: str) -> str:
+    """Remove acentos para comparar colunas e localizar arquivos."""
+    return ''.join(
+        ch for ch in unicodedata.normalize('NFKD', txt)
+        if not unicodedata.combining(ch)
+    )
+
+
+def _normalizar_chave(txt: str) -> str:
+    """Normaliza cabeçalhos vindos do Excel, preservando erros conhecidos."""
+    txt = _sem_acentos(str(txt)).upper()
+    return re.sub(r'\s+', ' ', txt).strip()
+
+
+def _valor(dados, *colunas, padrao=None):
+    """Busca uma coluna aceitando variações de espaços, quebras e acentos."""
+    mapa = {_normalizar_chave(col): col for col in getattr(dados, 'index', [])}
+    for coluna in colunas:
+        original = mapa.get(_normalizar_chave(coluna))
+        if original is not None:
+            return dados.get(original, padrao)
+    return padrao
+
+
+def _texto_preenchido(valor) -> bool:
+    return pd.notna(valor) and str(valor).strip() != ''
+
+
+def _texto(valor, padrao: str = '') -> str:
+    return str(valor).strip() if _texto_preenchido(valor) else padrao
+
+
+def _status_valido(valor) -> bool:
+    return _normalizar_chave(_texto(valor)) in STATUS_CERTIFICADO
+
+
+def _status_permite_certificado(valor) -> bool:
+    return not _texto_preenchido(valor) or _status_valido(valor)
+
+
+def _slug_arquivo(nome: str) -> str:
+    nome = _sem_acentos(nome).strip().lower()
+    nome = re.sub(r'\s+', '_', nome)
+    return re.sub(r'[^a-z0-9_]+', '', nome)
+
+
 def _sig_path(educador: str) -> str:
-    """Resolve o caminho da assinatura; tenta Nome_Sobrenome.png e _PNG.png."""
-    base = educador.strip().replace(' ', '_')
-    for sufixo in ['.png', '_PNG.png']:
-        p = os.path.join(constants.PATH_ASSINATURAS, base + sufixo)
-        if os.path.exists(p):
-            return p
+    """Resolve o caminho da assinatura por slug e por nome original."""
+    bases = [
+        _slug_arquivo(educador),
+        educador.strip().replace(' ', '_'),
+    ]
+    for base in [b for b in bases if b]:
+        for sufixo in ['.png', '_PNG.png']:
+            p = os.path.join(constants.PATH_ASSINATURAS, base + sufixo)
+            if os.path.exists(p):
+                return p
     return ''
 
 
@@ -131,10 +185,7 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict):
     for txt, x in zip(['Módulos Cursados', 'Carga Horária', 'Instrutor(a)'], cx):
         c.drawCentredString(x, y_top, txt)
 
-    sep = font_th * 0.65          # distância da linha ao texto do cabeçalho
-    c.setStrokeColor(COR_TH)
-    c.setLineWidth(0.8)
-    c.line(tbl_left, y_top - sep, tbl_right, y_top - sep)
+    sep = font_th * 0.65          # distância do cabeçalho aos dados
 
     # ── Linhas de dados ───────────────────────────────────────────────────────
     y = y_top - sep
@@ -167,28 +218,58 @@ def _coletar_linhas(dados) -> list:
     linhas = []
 
     # Profissionalizante
-    if (pd.notna(dados.get('DISCIPLINA PROF')) and
-            str(dados.get('SITUAÇÃO FNAL PROF', '')).strip().upper() == 'APROVADO'):
+    disciplina_prof = _valor(dados, 'DISCIPLINA PROF')
+    situacao_prof = _valor(dados, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
+    if _texto_preenchido(disciplina_prof) and _status_permite_certificado(situacao_prof):
         linhas.append((
-            str(dados['DISCIPLINA PROF']).replace('-', '').strip(),
-            str(dados.get('C.H PROF', '80')).replace('.0', ''),
-            str(dados.get('EDUCADOR PROF', '')).strip(),
+            _texto(disciplina_prof).replace('-', '').strip(),
+            _texto(_valor(dados, 'C.H PROF'), '80').replace('.0', ''),
+            _texto(_valor(dados, 'EDUCADOR PROF')),
         ))
 
     # Esporte
-    col_disc = ('DISCIPLNA\nESPORTE' if 'DISCIPLNA\nESPORTE' in dados else 'DISCIPLNA ESPORTE')
-    col_sit  = ('SITUAÇÃO\nFINAL ESP' if 'SITUAÇÃO\nFINAL ESP' in dados else 'SITUAÇÃO FINAL ESP')
-    if (pd.notna(dados.get(col_disc)) and
-            str(dados.get(col_sit, '')).strip().upper() == 'APROVADO'):
-        materia = str(dados[col_disc]).replace('-', '').strip()
-        nivel   = str(dados.get('NÍVEL', 'Básico')).strip()
+    disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
+    situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
+    if _texto_preenchido(disciplina_esp) and _status_permite_certificado(situacao_esp):
+        materia = _texto(disciplina_esp).replace('-', '').strip()
+        nivel = _texto(_valor(dados, 'NÍVEL'), 'Básico')
         linhas.append((
             f'{materia} - {nivel}',
-            str(dados.get('C.H ESP', '80')).replace('.0', ''),
-            str(dados.get('EDUCADOR ESP', '')).strip(),
+            _texto(_valor(dados, 'C.H ESP'), '80').replace('.0', ''),
+            _texto(_valor(dados, 'EDUCADOR ESP')),
         ))
 
     return linhas
+
+
+def _texto_certificado(dados_aluno) -> str:
+    """Escolhe o texto coerente com as modalidades presentes na linha."""
+    disciplina_prof = _valor(dados_aluno, 'DISCIPLINA PROF')
+    situacao_prof = _valor(dados_aluno, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
+    disciplina_esp = _valor(dados_aluno, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
+    situacao_esp = _valor(dados_aluno, 'SITUAÇÃO FINAL ESP')
+
+    prof_ativo = (
+        _texto_preenchido(disciplina_prof)
+        and _status_permite_certificado(situacao_prof)
+    )
+    esp_ativo = (
+        _texto_preenchido(disciplina_esp)
+        and _status_permite_certificado(situacao_esp)
+    )
+
+    texto_prof = _valor(dados_aluno, 'TEXTO PROFISISONALIZANTE', 'TEXTO PROFISSIONALIZANTE')
+    texto_esp = _valor(dados_aluno, 'TEXTO ESPORTE')
+
+    if prof_ativo and _texto_preenchido(texto_prof):
+        return _texto(texto_prof)
+    if esp_ativo and _texto_preenchido(texto_esp):
+        return _texto(texto_esp)
+    if _texto_preenchido(texto_prof):
+        return _texto(texto_prof)
+    if _texto_preenchido(texto_esp):
+        return _texto(texto_esp)
+    return 'concluiu com sucesso as atividades do Projeto Grael.'
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -223,13 +304,7 @@ def criar_certificado_em_memoria(dados_aluno,
     c.drawCentredString(lyt['safe_center'], lyt['y_nome'], nome)
 
     # Texto de conclusão
-    texto_raw = ''
-    if pd.notna(dados_aluno.get('TEXTO PROFISISONALIZANTE')):
-        texto_raw = str(dados_aluno['TEXTO PROFISISONALIZANTE'])
-    elif pd.notna(dados_aluno.get('TEXTO ESPORTE')):
-        texto_raw = str(dados_aluno['TEXTO ESPORTE'])
-    else:
-        texto_raw = 'concluiu com sucesso as atividades do Projeto Grael.'
+    texto_raw = _texto_certificado(dados_aluno)
 
     font_corpo = lyt['font_corpo']
     y_txt = lyt['y_txt_start']
