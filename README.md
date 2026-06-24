@@ -1,81 +1,111 @@
 # 🎓 Certifica - Sistema de Emissão de Certificados
 
-O **Certifica** é uma ferramenta desenvolvida em Python utilizando **Streamlit** e **ReportLab** para automatizar a geração de certificados em lote a partir de dados consolidados em planilhas Excel (.xlsx). O sistema desenha dinamicamente tabelas de disciplinas cursadas, atribui assinaturas digitais de instrutores e acopla o conteúdo por cima de um modelo de fundo.
+O Certifica é uma ferramenta em Python para gerar certificados em lote a partir de planilhas Excel (.xlsx), com layout visual dinâmico, suporte a fundo personalizado e inserção automática de assinaturas.
 
 ---
 
-## 🚀 Funcionalidades Atuais
+## 🚀 Funcionalidades
 
-1. **Gestão Dinâmica de Design**: Upload direto pela barra lateral do Streamlit para atualizar o template de fundo do certificado (`Ventos.png`), eliminando a necessidade de mexer no código.
-2. **Seleção de Tamanhos**: Suporte a múltiplos tamanhos de página em modo Paisagem (`A3`, `A4`, `A5`, `Carta`) com rebalanceamento de margens e fontes proporcional de forma automática.
-3. **Cruzamento de Dados Inteligente**: Varre a planilha, valida aprovações no esporte e/ou profissionalizante e renderiza o bloco textual de conclusão correto.
-4. **Assinaturas Automatizadas**: Se houver um arquivo `.png` com o nome do educador (em letras minúsculas e separado por underline, ex: `joao_silva.png`) dentro de `assinaturas/`, a rubrica é desenhada na tabela automaticamente.
-5. **Download Consolidado**: Compactação imediata de todos os certificados gerados num único pacote `.zip`.
+- Upload de imagem de fundo diretamente pela interface do Streamlit.
+- Escolha do tamanho da página em modo paisagem: A3, A4, A5 ou Carta.
+- Leitura automática da planilha e validação de inconsistências nas colunas de carga horária.
+- Geração de certificados individuais em lote e download em arquivo ZIP.
+- Inserção automática de assinatura quando existe uma imagem correspondente na pasta de assinaturas.
+- Ajuste automático de posicionamento do texto e da tabela para melhor aproveitamento do espaço do certificado.
 
 ---
 
-## 📁 Estrutura de Pastas
+## 📁 Estrutura da pasta
 
 ```text
-📁 certifica/
-│── 📄 .gitignore              # Ignora arquivos do sistema e dados sensíveis de homologação
-│── 📄 app.py                  # Interface web baseada em Streamlit e lógica de upload
-│── 📄 constants.py            # Centralização de caminhos globais (fundo e assinaturas)
-│── 📄 pdf_engine.py           # Motor matemático de cálculo e renderização gráfica do PDF
-│── 📄 README.md               # Instruções e documentação do projeto
-│── 📄 requirements.txt        # Dependências de bibliotecas Python
-├── 📁 modelos_certificado/    # Diretório que hospeda o fundo ativo do certificado
-│   └── 🖼️ Ventos.png          # Imagem base PNG padrão do certificado
-└── 📁 assinaturas/            # Repositório de assinaturas dos instrutores
-    └── 🖼️ karoline_faria.png  # Exemplo de assinatura nome_sobrenome.png
+certifica/
+├── app.py
+├── constants.py
+├── pdf_engine.py
+├── requirements.txt
+├── README.md
+├── modelos_certificado/
+│   └── Ventos.png
+└── assinaturas/
+```
 
+---
 
-🛠️ Instalação e Execução
-1. Pré-requisitos
-Certifique-se de que possui o Python instalado na sua máquina (versão 3.10 ou superior recomendada).
+## 🛠️ Requisitos
 
-2. Configurar o Ambiente Virtual (Opcional, mas Recomendado)
-Bash
-# Criar o ambiente virtual
+- Python 3.10 ou superior
+- Dependências listadas em requirements.txt
+
+---
+
+## ▶️ Como executar
+
+### 1. Criar e ativar o ambiente virtual
+
+No Windows, PowerShell:
+
+```powershell
 python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
 
-# Ativar no Windows:
-.venv\Scripts\activate
+### 2. Instalar as dependências
 
-# Ativar no Linux/macOS:
-source .venv/bin/activate
-3. Instalar Dependências
-Instale todos os pacotes necessários que estão mapeados no arquivo requirements.txt:
-
-Bash
+```powershell
 pip install -r requirements.txt
-4. Executar o Painel
-Rode o comando do Streamlit para iniciar a interface web localmente:
+```
 
-Bash
+### 3. Iniciar a aplicação
+
+```powershell
 streamlit run app.py
-A aplicação abrirá automaticamente no seu navegador padrão pelo endereço http://localhost:8501.
+```
 
-📊 Padrão Esperado da Planilha
-Para que a leitura ocorra sem problemas, a planilha carregada deve conter as seguintes colunas obrigatórias:
+A interface será aberta em http://localhost:8501.
 
-EDUCANDO (Utilizada para gerar o nome principal e o nome do arquivo individual)
+---
 
-DISCIPLNA ESPORTE (ou com quebra de linha DISCIPLNA\nESPORTE)
+## 📊 Estrutura esperada da planilha
 
-SITUAÇÃO FINAL ESP (ou SITUAÇÃO\nFINAL ESP)
+A planilha deve conter, no mínimo, as colunas abaixo:
 
-C.H ESP, EDUCADOR ESP, TEXTO ESPORTE
+- EDUCANDO
+- DISCIPLINA PROF
+- SITUAÇÃO FINAL PROF
+- C.H PROF
+- EDUCADOR PROF
+- TEXTO PROFISISONALIZANTE
+- DISCIPLINA ESPORTE
+- SITUAÇÃO FINAL ESP
+- C.H ESP
+- EDUCADOR ESP
+- TEXTO ESPORTE
 
-DISCIPLINA PROF, SITUAÇÃO FNAL PROF, C.H PROF, EDUCADOR PROF, TEXTO PROFISISONALIZANTE
+Também é recomendável manter o padrão de nomes sem acentos e com espaçamento consistente para evitar problemas de leitura.
 
-✒️ Convenção para Imagens de Assinatura
-Para que o motor de PDF substitua o nome do instrutor pela sua assinatura em imagem dentro da tabela, certifique-se de que a imagem cumpra os seguintes requisitos:
+> A aplicação valida se as colunas de carga horária profissional e esportiva não foram preenchidas ao mesmo tempo na mesma linha.
 
-Formato PNG com fundo transparente.
+---
 
-Nomeado todo em letras minúsculas, sem acentos, mudando espaços por underline (_).
+## ✒️ Assinaturas
 
-Exemplo: Se o educador na planilha é Karoline Faria, a imagem deve ser karoline_faria.png colocada dentro da pasta assinaturas/.
+Para que a assinatura seja exibida automaticamente, coloque um arquivo PNG na pasta assinaturas com o nome correspondente ao educador, seguindo este padrão:
 
-Se o arquivo não for encontrado, o sistema escreverá apenas o nome textual em Helvetica para evitar quebras.
+- letras minúsculas
+- sem acentos
+- espaços substituídos por underline (_)
+
+Exemplo:
+
+- Nome no Excel: Karoline Faria
+- Arquivo esperado: karoline_faria.png
+
+Se o arquivo não existir, o sistema exibe apenas o nome do educador.
+
+---
+
+## 🧩 Observações
+
+- O fundo do certificado pode ser trocado pelo upload de uma nova imagem na interface.
+- O layout do texto e da tabela é calculado proporcionalmente ao tamanho da página escolhida.
+- Os PDFs são gerados em lote e disponibilizados para download em um arquivo ZIP.
