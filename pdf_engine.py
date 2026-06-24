@@ -44,21 +44,22 @@ def _layout(W: float, H: float) -> dict:
     """
     # Largura útil da tabela (70.1 % da página)
     table_w = W * 0.701
-    # Proporção das 3 colunas dentro da tabela
-    col_w = [table_w * 0.483, table_w * 0.161, table_w * 0.356]
+    # Proporção das 2 colunas dentro da tabela (Módulos Cursados | Instrutor(a))
+    col_w = [table_w * 0.550, table_w * 0.450]
 
     # Fonte máxima do nome: proporcional à altura (cap em 48, mín em 15)
     font_nome_max = max(15, min(48, int(H * 0.054)))
+    content_shift_y = H * 0.016
 
     return {
         # Nome do aluno
         'safe_center':   W * 0.500,          # centro horizontal da área impressa
         'safe_width':    W * 0.760,          # largura máxima do nome
-        'y_nome':        H * 0.773,
+        'y_nome':        H * 0.790 + content_shift_y,
 
         # Texto de conclusão
-        'y_txt_start':   H * 0.706,
-        'y_txt_step':    H * 0.037,
+        'y_txt_start':   H * 0.722 + content_shift_y,
+        'y_txt_step':    H * 0.034,
         'font_corpo':    max(9, int(H * 0.024)),
 
         # Tabela
@@ -68,8 +69,12 @@ def _layout(W: float, H: float) -> dict:
         'font_tc':       max(8, int(H * 0.021)),
         'row_h':         H * 0.068,
         'sig_max_w':     W * 0.107,
-        'sig_max_h':     H * 0.054,
-        'gap_txt_tab':   H * 0.050,
+        'sig_max_h':     H * 0.064,
+        'sig_name_gap':   max(3, H * 0.008),
+        'gap_txt_tab':   H * 0.040,
+
+        # Linha de carga horária total
+        'gap_tab_ch':    H * 0.055,
 
         # Fonte adaptativa do nome
         'font_nome_max': font_nome_max,
@@ -148,22 +153,40 @@ def _sig_path(educador: str) -> str:
     return ''
 
 
-def _draw_signature(c: canvas.Canvas, path: str,
-                    cx: float, y_top: float,
-                    max_w: float, max_h: float):
-    """Desenha a assinatura centrada em cx, respeitando proporção e limites."""
+def _signature_size(path: str, max_w: float, max_h: float) -> tuple[float, float]:
+    """Retorna o tamanho final da assinatura respeitando proporção e limites."""
     if not path:
-        return
+        return 0, 0
     from PIL import Image as PILImage
     iw, ih = PILImage.open(path).size
     ratio = iw / ih
     rw = min(max_w, max_h * ratio)
     rh = rw / ratio
+    return rw, rh
+
+
+def _draw_signature(c: canvas.Canvas, path: str,
+                    cx: float, y_top: float,
+                    max_w: float, max_h: float):
+    """Desenha a assinatura centrada em cx, respeitando proporção e limites."""
+    rw, rh = _signature_size(path, max_w, max_h)
+    if not rw or not rh:
+        return
     c.drawImage(path, cx - rw / 2, y_top - rh, width=rw, height=rh, mask='auto')
 
 
-def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict):
-    """Desenha cabeçalho + linhas da tabela a partir de y_top."""
+def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict,
+                ch_total: str = '') -> float:
+    """
+    Desenha cabeçalho + linhas da tabela a partir de y_top.
+    Retorna a coordenada Y logo abaixo da última linha desenhada.
+
+    Parâmetros
+    ----------
+    linhas    : lista de tuplas (modulo, educador) — sem carga horária.
+    ch_total  : string da carga horária total, ex. '96h.' — se não vazia,
+                é desenhada abaixo da tabela.
+    """
     col_w     = lyt['col_w']
     tbl_left  = lyt['table_left']
     font_th   = lyt['font_th']
@@ -171,50 +194,67 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict):
     row_h     = lyt['row_h']
     sig_max_w = lyt['sig_max_w']
     sig_max_h = lyt['sig_max_h']
+    sig_name_gap = lyt['sig_name_gap']
 
     cx = [
         tbl_left + col_w[0] / 2,
         tbl_left + col_w[0] + col_w[1] / 2,
-        tbl_left + col_w[0] + col_w[1] + col_w[2] / 2,
     ]
-    tbl_right = tbl_left + sum(col_w)
 
     # ── Cabeçalho ────────────────────────────────────────────────────────────
     c.setFont('Helvetica-Bold', font_th)
     c.setFillColor(COR_TH)
-    for txt, x in zip(['Módulos Cursados', 'Carga Horária', 'Instrutor(a)'], cx):
+    for txt, x in zip(['Módulos Cursados', 'Instrutor(a)'], cx):
         c.drawCentredString(x, y_top, txt)
 
     sep = font_th * 0.65          # distância do cabeçalho aos dados
 
     # ── Linhas de dados ───────────────────────────────────────────────────────
     y = y_top - sep
-    for modulo, ch, educador in linhas:
+    for modulo, educador in linhas:
         mid = y - row_h / 2
 
-        c.setFont('Helvetica', font_tc)
-        c.setFillColor(COR_TEXTO)
-        c.drawCentredString(cx[0], mid - font_tc * 0.35, str(modulo))
-        c.drawCentredString(cx[1], mid - font_tc * 0.35, str(ch))
-
         sig = _sig_path(educador)
-        sig_top = mid + sig_max_h / 2
 
         if sig:
-            _draw_signature(c, sig, cx[2], sig_top, sig_max_w, sig_max_h)
-            c.setFont('Helvetica', max(8, font_tc - 1))
+            font_nome = max(8, font_tc - 1)
+            nome_y = mid - font_nome * 0.15
+            sig_bottom = nome_y + font_nome + sig_name_gap - 6.0
+            sig_top_limite = y_top + font_th * 0.15
+            if y == y_top - sep:
+                sig_top_limite = y_top + font_th * 1.00
+            sig_h_disponivel = max(1, sig_top_limite - sig_bottom)
+            rw, rh = _signature_size(sig, sig_max_w, min(sig_max_h, sig_h_disponivel))
+            sig_top = sig_bottom + rh - 2.0
+
+            _draw_signature(c, sig, cx[1], sig_top, rw, rh)
+            c.setFont('Helvetica', font_nome)
             c.setFillColor(COR_TEXTO)
-            c.drawCentredString(cx[2], mid - sig_max_h / 2 + font_tc * 0.35, educador)
+            c.drawCentredString(cx[0], nome_y, str(modulo))
+            c.drawCentredString(cx[1], nome_y, educador)
         else:
             c.setFont('Helvetica', font_tc)
             c.setFillColor(COR_TEXTO)
-            c.drawCentredString(cx[2], mid - font_tc * 0.35, educador)
+            texto_y = mid - font_tc * 0.35
+            c.drawCentredString(cx[0], texto_y, str(modulo))
+            c.drawCentredString(cx[1], texto_y, educador)
 
         y -= row_h
 
+    # ── Carga Horária Total ───────────────────────────────────────────────────
+    if ch_total:
+        gap  = lyt['gap_tab_ch']
+        y_ch = y - gap + row_h / 2       # uma linha abaixo da última linha
+        c.setFont('Helvetica', font_tc)
+        c.setFillColor(COR_TEXTO)
+        c.drawCentredString(lyt['safe_center'], y_ch, ch_total)
+        y = y_ch - font_tc
+
+    return y
+
 
 def _coletar_linhas(dados) -> list:
-    """Extrai as linhas da tabela dos dados do aluno."""
+    """Extrai as linhas da tabela dos dados do aluno (sem carga horária)."""
     linhas = []
 
     # Profissionalizante
@@ -222,8 +262,7 @@ def _coletar_linhas(dados) -> list:
     situacao_prof = _valor(dados, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
     if _texto_preenchido(disciplina_prof) and _status_permite_certificado(situacao_prof):
         linhas.append((
-            _texto(disciplina_prof).replace('-', '').strip(),
-            _texto(_valor(dados, 'C.H PROF'), '80').replace('.0', ''),
+            _texto(disciplina_prof).strip(),
             _texto(_valor(dados, 'EDUCADOR PROF')),
         ))
 
@@ -231,15 +270,35 @@ def _coletar_linhas(dados) -> list:
     disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
     situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
     if _texto_preenchido(disciplina_esp) and _status_permite_certificado(situacao_esp):
-        materia = _texto(disciplina_esp).replace('-', '').strip()
+        materia = _texto(disciplina_esp).strip()
         nivel = _texto(_valor(dados, 'NÍVEL'), 'Básico')
         linhas.append((
             f'{materia} - {nivel}',
-            _texto(_valor(dados, 'C.H ESP'), '80').replace('.0', ''),
             _texto(_valor(dados, 'EDUCADOR ESP')),
         ))
 
     return linhas
+
+
+def _carga_horaria_total(dados) -> str:
+    """
+    Retorna a string da carga horária total no formato 'Carga Horária Total: XXXh.'
+
+    Regra: usa C.H ESP se preenchido, senão C.H PROF.
+    As duas colunas nunca devem estar preenchidas simultaneamente na mesma linha
+    — essa validação é feita em app.py antes da geração.
+    """
+    ch_esp  = _valor(dados, 'C.H ESP')
+    ch_prof = _valor(dados, 'C.H PROF')
+
+    if _texto_preenchido(ch_esp):
+        valor = _texto(ch_esp).replace('.0', '')
+    elif _texto_preenchido(ch_prof):
+        valor = _texto(ch_prof).replace('.0', '')
+    else:
+        return ''
+
+    return f'Carga Horária Total: {valor}h.'
 
 
 def _texto_certificado(dados_aluno) -> str:
@@ -298,7 +357,10 @@ def criar_certificado_em_memoria(dados_aluno,
 
     # Nome do aluno
     nome      = str(dados_aluno.get('EDUCANDO', 'Aluno')).strip()
-    font_size = _font_nome(nome, lyt['safe_width'], lyt['font_nome_max'])
+    # Reduz a largura permitida para nomes com mais de 32 caracteres, 
+    # evitando invasão da logo à esquerda
+    safe_w = lyt['safe_width'] if len(nome) <= 32 else lyt['safe_width'] * 0.75
+    font_size = _font_nome(nome, safe_w, lyt['font_nome_max'])
     c.setFont('Helvetica-Bold', font_size)
     c.setFillColor(COR_NOME)
     c.drawCentredString(lyt['safe_center'], lyt['y_nome'], nome)
@@ -318,7 +380,8 @@ def criar_certificado_em_memoria(dados_aluno,
     y_tabela = y_txt + lyt['y_txt_step'] - lyt['gap_txt_tab']
     linhas_tabela = _coletar_linhas(dados_aluno)
     if linhas_tabela:
-        _draw_table(c, linhas_tabela, y_top=y_tabela, lyt=lyt)
+        ch_total = _carga_horaria_total(dados_aluno)
+        _draw_table(c, linhas_tabela, y_top=y_tabela, lyt=lyt, ch_total=ch_total)
 
     c.showPage()
     c.save()

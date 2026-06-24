@@ -126,7 +126,23 @@ if arquivo_upload is not None:
 
         st.success(f"📊 Sucesso! {len(df)} registros de alunos encontrados.")
 
-        if st.button("🚀 Gerar PDFs em Lote"):
+        # ── Validação: C.H ESP e C.H PROF nunca devem estar preenchidos juntos ──
+        col_ch_esp  = next((c for c in df.columns if 'C.H ESP'  in c.upper()), None)
+        col_ch_prof = next((c for c in df.columns if 'C.H PROF' in c.upper()), None)
+
+        conflitos = []
+        if col_ch_esp and col_ch_prof:
+            mascara = df[col_ch_esp].notna() & (df[col_ch_esp].astype(str).str.strip() != '') & \
+                      df[col_ch_prof].notna() & (df[col_ch_prof].astype(str).str.strip() != '')
+            conflitos = df.loc[mascara, 'EDUCANDO'].tolist()
+
+        if conflitos:
+            st.error(
+                "❌ Os alunos abaixo têm **C.H ESP e C.H PROF preenchidos na mesma linha**. "
+                "Corrija a planilha antes de gerar os certificados:\n\n"
+                + "\n".join(f"- {nome}" for nome in conflitos)
+            )
+        elif st.button("🚀 Gerar PDFs em Lote"):
             barra_progresso = st.progress(0)
             status_texto = st.empty()
 
