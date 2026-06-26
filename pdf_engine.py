@@ -1,7 +1,9 @@
-"""
-pdf_engine.py — Motor de geração de certificados do Projeto Grael
-Suporta múltiplos tamanhos de página (A3, A4, A5, Carta) em landscape.
-Todo o layout é calculado proporcionalmente ao tamanho escolhido.
+"""Motor de geração de certificados do Projeto Grael.
+
+Este módulo é responsável por montar o conteúdo textual e visual de cada
+certificado em PDF, incluindo o nome do educando, o texto de conclusão,
+a tabela de módulos e instrutores, além da composição com o fundo do
+certificado.
 """
 import os
 import io
@@ -23,6 +25,9 @@ COR_TH    = colors.HexColor('#004b8d')
 
 STATUS_CERTIFICADO = {'APROVADO', 'CONCLUINTE', 'PARTICIPANTE'}
 
+# Limite de caracteres do nome do educando antes de reduzir a fonte.
+LIMITE_CARACTERES_NOME = 30
+
 # ── Tamanhos disponíveis ──────────────────────────────────────────────────────
 TAMANHOS_DISPONIVEIS = {
     'A3':    A3,
@@ -37,10 +42,10 @@ TAMANHOS_DISPONIVEIS = {
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _layout(W: float, H: float) -> dict:
-    """
-    Calcula todos os valores de posição e tamanho proporcionalmente
-    às dimensões W × H da página (já em landscape).
-    Os percentuais foram calibrados no A4 landscape (841.89 × 595.28 pt).
+    """Calcula posições e tamanhos do layout com base na dimensão da página.
+
+    Os valores são definidos proporcionalmente ao tamanho da página em
+    landscape para manter o certificado consistente em A3, A4, A5 e Carta.
     """
     # Largura útil da tabela (70.1 % da página)
     table_w = W * 0.701
@@ -356,10 +361,10 @@ def criar_certificado_em_memoria(dados_aluno,
     c = canvas.Canvas(buf_overlay, pagesize=pagesize)
 
     # Nome do aluno
-    nome      = str(dados_aluno.get('EDUCANDO', 'Aluno')).strip()
-    # Reduz a largura permitida para nomes com mais de 32 caracteres, 
-    # evitando invasão da logo à esquerda
-    safe_w = lyt['safe_width'] if len(nome) <= 32 else lyt['safe_width'] * 0.75
+    nome = str(dados_aluno.get('EDUCANDO', 'Aluno')).strip()
+    # Quando o nome ultrapassa o limite definido, a largura de impressão é reduzida
+    # para evitar que o texto invada a área ocupada pela logo à esquerda.
+    safe_w = lyt['safe_width'] if len(nome) <= LIMITE_CARACTERES_NOME else lyt['safe_width'] * 0.75
     font_size = _font_nome(nome, safe_w, lyt['font_nome_max'])
     c.setFont('Helvetica-Bold', font_size)
     c.setFillColor(COR_NOME)

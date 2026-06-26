@@ -1,3 +1,9 @@
+"""Aplicação Streamlit para emissão de certificados em lote.
+
+A interface permite carregar a planilha com os dados dos educandos, definir
+opções de layout e gerar um pacote ZIP com os certificados em PDF.
+"""
+
 import io
 import os
 import zipfile
@@ -26,6 +32,7 @@ st.markdown("---")
 
 
 # ── 1. FUNDO DO CERTIFICADO ───────────────────────────────────────────────────
+# Esta seção permite trocar a imagem de fundo usada em todos os certificados.
 st.subheader("🖼️ Modelo de fundo")
 
 nome_fundo_atual = (
@@ -82,6 +89,7 @@ st.markdown("---")
 
 
 # ── 2. FORMATO DO CERTIFICADO ─────────────────────────────────────────────────
+# Aqui o usuário escolhe o tamanho da página do certificado e visualiza as dimensões.
 st.subheader("📐 Formato do certificado")
 
 col_fmt, col_fmt_info = st.columns([1, 2])
@@ -111,6 +119,7 @@ st.markdown("---")
 
 
 # ── 3. PLANILHA E GERAÇÃO ────────────────────────────────────────────────────
+# Esta etapa lê a planilha, valida os dados e gera o lote de PDFs em ordem selecionada.
 st.subheader("📊 Planilha de alunos")
 
 arquivo_upload = st.file_uploader(
@@ -125,6 +134,31 @@ if arquivo_upload is not None:
         df = df[df['EDUCANDO'].astype(str).str.strip().str.upper() != 'TOTAL']
 
         st.success(f"📊 Sucesso! {len(df)} registros de alunos encontrados.")
+
+        coluna_ordenacao = st.selectbox(
+            "Ordenar certificados por",
+            options=["EDUCANDO", "TURMA ESP", "TURMA PROF"],
+            index=0,
+            help="Escolha a coluna usada para organizar os certificados em ordem alfabética.",
+        )
+
+        if coluna_ordenacao in df.columns:
+            df_ordenado = df.sort_values(
+                by=coluna_ordenacao,
+                key=lambda s: s.astype(str).str.strip().str.upper(),
+                na_position='last',
+                ignore_index=True,
+            )
+        else:
+            st.warning(
+                f"⚠️ A coluna '{coluna_ordenacao}' não foi encontrada na planilha; usando 'EDUCANDO' como fallback."
+            )
+            df_ordenado = df.sort_values(
+                by='EDUCANDO',
+                key=lambda s: s.astype(str).str.strip().str.upper(),
+                na_position='last',
+                ignore_index=True,
+            )
 
         # ── Validação: C.H ESP e C.H PROF nunca devem estar preenchidos juntos ──
         col_ch_esp  = next((c for c in df.columns if 'C.H ESP'  in c.upper()), None)
@@ -149,8 +183,8 @@ if arquivo_upload is not None:
             zip_buffer = io.BytesIO()
 
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                total = len(df)
-                for index, (_, linha) in enumerate(df.iterrows()):
+                total = len(df_ordenado)
+                for index, (_, linha) in enumerate(df_ordenado.iterrows()):
                     nome_aluno = str(linha['EDUCANDO']).strip()
                     status_texto.text(f"Renderizando ({index+1}/{total}): {nome_aluno}")
 
