@@ -1,0 +1,4 @@
+/* Oculta as instruções padrão do file uploader ("200MB per file • PNG, JPG") */
+[data-testid="stFileUploaderDropzoneInstructions"] {
+    display: none !important;
+}

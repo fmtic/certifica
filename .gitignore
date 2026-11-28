@@ -15,8 +15,6 @@ venv.bak/
 
 # --- Dados sensíveis ---
 assinaturas/
-assinaturas-NIT/
-assinaturas-MGB/
 modelos_certificado/
 
 # --- VS Code ---
@@ -77,3 +75,6 @@ coverage.xml
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Pasta do Nextcloud (arquivos temporários de sincronização)
+.sync_*.db

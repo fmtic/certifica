@@ -20,10 +20,14 @@ O Certifica é uma ferramenta em Python para gerar certificados em lote a partir
 ```text
 certifica/
 ├── app.py
+├── backlog.md
 ├── constants.py
 ├── pdf_engine.py
 ├── requirements.txt
 ├── README.md
+├── assets/
+│   ├── style.css
+│   └── footer.html
 ├── modelos_certificado/
 │   └── Ventos.png
 └── assinaturas/

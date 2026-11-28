@@ -8,14 +8,23 @@ import io
 import os
 import zipfile
 from datetime import date
+
 import pandas as pd
 import streamlit as st
 
 import constants
 import pdf_engine
 
+
+# ── Assets estáticos ─────────────────────────────────────────────────────────
+def _carregar_asset(nome: str) -> str:
+    """Lê um arquivo estático da pasta assets/ (CSS, HTML, etc.)."""
+    caminho = os.path.join(constants.BASE_DIR, "assets", nome)
+    with open(caminho, encoding="utf-8") as f:
+        return f.read()
+
 # ── Constantes ────────────────────────────────────────────────────────────────
-LIMITE_FUNDO_MB    = 5
+LIMITE_FUNDO_MB    = 1
 LIMITE_FUNDO_BYTES = LIMITE_FUNDO_MB * 1024 * 1024
 
 OPCOES_TAMANHO = list(pdf_engine.TAMANHOS_DISPONIVEIS.keys())  # ['A3','A4','A5','Carta']
@@ -30,60 +39,74 @@ st.set_page_config(
 st.title("📜 Sistema de Emissão de Certificados")
 st.markdown("---")
 
+# Esconder mensagem padrão do Streamlit "200MB per file • PNG, JPG"
+st.markdown(f"<style>{_carregar_asset('style.css')}</style>", unsafe_allow_html=True)
 
-# ── 1. FUNDO DO CERTIFICADO ───────────────────────────────────────────────────
-# Esta seção permite trocar a imagem de fundo usada em todos os certificados.
-st.subheader("🖼️ Modelo de fundo")
 
-nome_fundo_atual = (
-    os.path.basename(constants.PATH_FUNDO)
-    if os.path.exists(constants.PATH_FUNDO)
-    else "⚠️ nenhum arquivo encontrado"
-)
-st.caption(f"Fundo ativo: **{nome_fundo_atual}**")
+# ── 1. FUNDOS DO CERTIFICADO ──────────────────────────────────────────────────
+# Esta seção permite enviar até 5 imagens de fundo. Cada Centro de Custo
+# pode usar um fundo diferente conforme correspondência de nome.
+st.subheader("🖼️ Modelos de fundo (máx. 5)")
 
-fundo_upload = st.file_uploader(
-    "Arraste ou selecione uma nova imagem de fundo (.png ou .jpg) para substituir o modelo atual",
+LIMITE_FUNDOS = 5
+
+# Lista fundos já existentes na pasta modelos_certificado
+pasta_modelos = os.path.join(constants.BASE_DIR, "modelos_certificado")
+os.makedirs(pasta_modelos, exist_ok=True)
+
+fundos_existentes = {}
+if os.path.isdir(pasta_modelos):
+    for arquivo in os.listdir(pasta_modelos):
+        nome_base, ext = os.path.splitext(arquivo)
+        if ext.lower() in (".png", ".jpg", ".jpeg"):
+            fundos_existentes[nome_base] = os.path.join(pasta_modelos, arquivo)
+
+total_fundos = len(fundos_existentes)
+
+if total_fundos > 0:
+    st.caption(f"Fundos já disponíveis: **{total_fundos}** de {LIMITE_FUNDOS} | Limite: {LIMITE_FUNDO_MB} MB por imagem")
+    cols = st.columns(min(total_fundos, 5))
+    for i, (nome, caminho) in enumerate(list(fundos_existentes.items())[:5]):
+        with cols[i]:
+            st.image(caminho, caption=nome)
+            tamanho_kb = os.path.getsize(caminho) / 1024
+            st.caption(f"{tamanho_kb:.1f} KB")
+
+st.info(f"📋 Limite: até {LIMITE_FUNDOS} imagens, máximo {LIMITE_FUNDO_MB} MB cada (.png, .jpg, .jpeg)")
+
+fundos_upload = st.file_uploader(
+    "Arraste ou selecione imagens de fundo (.png, .jpg ou .jpeg) — até 5 arquivos",
     type=["png", "jpg", "jpeg"],
+    accept_multiple_files=True,
     help=(
-        f"Tamanho máximo: {LIMITE_FUNDO_MB} MB. "
-        "A imagem deve estar em orientação paisagem (largura > altura). "
-        "Recomendado: 2000 × 1414 px ou proporção A4 landscape."
+        f"Tamanho máximo: {LIMITE_FUNDO_MB} MB por imagem. "
+        "O nome do arquivo (sem extensão) deve corresponder ao Centro de Custo "
+        "da planilha para ser usado automaticamente."
     ),
 )
 
-if fundo_upload is not None:
-    if fundo_upload.size > LIMITE_FUNDO_BYTES:
-        tamanho_mb = fundo_upload.size / (1024 * 1024)
-        st.error(
-            f"❌ Imagem muito grande: **{tamanho_mb:.1f} MB**. "
-            f"O limite é de **{LIMITE_FUNDO_MB} MB**. "
-            "Reduza o tamanho ou a resolução e tente novamente."
-        )
+if fundos_upload:
+    if len(fundos_upload) > LIMITE_FUNDOS:
+        st.error(f"❌ Limite excedido: enviado(s) {len(fundos_upload)} arquivo(s). Máximo permitido: {LIMITE_FUNDOS}.")
     else:
-        pasta_modelos = os.path.join(constants.BASE_DIR, "modelos_certificado")
-        os.makedirs(pasta_modelos, exist_ok=True)
-        caminho_novo = os.path.join(pasta_modelos, fundo_upload.name)
+        erros = []
+        salvos = 0
+        for img in fundos_upload:
+            if img.size > LIMITE_FUNDO_BYTES:
+                tamanho_mb = img.size / (1024 * 1024)
+                erros.append(f"❌ {img.name}: {tamanho_mb:.1f} MB (limite: {LIMITE_FUNDO_MB} MB)")
+                continue
+            caminho_novo = os.path.join(pasta_modelos, img.name)
+            with open(caminho_novo, "wb") as f:
+                f.write(img.getbuffer())
+            salvos += 1
+            fundos_existentes[os.path.splitext(img.name)[0]] = caminho_novo
 
-        with open(caminho_novo, "wb") as f:
-            f.write(fundo_upload.getbuffer())
-
-        constants.PATH_FUNDO = caminho_novo
-
-        col_prev, col_info = st.columns([2, 1])
-        with col_prev:
-            st.image(
-                fundo_upload,
-                caption=f"✅ {fundo_upload.name} ({fundo_upload.size / (1024*1024):.1f} MB)",
-                use_container_width=True,
-            )
-        with col_info:
-            st.success("Fundo atualizado com sucesso!")
-            st.info(
-                "Este fundo será usado em todos os certificados desta sessão. "
-                "Para torná-lo permanente, atualize `PATH_FUNDO` em `constants.py` "
-                "com o nome deste arquivo."
-            )
+        if erros:
+            for e in erros:
+                st.error(e)
+        if salvos > 0:
+            st.success(f"✅ {salvos} fundo(s) enviado(s) com sucesso!")
 
 st.markdown("---")
 
@@ -118,84 +141,177 @@ with col_fmt_info:
 st.markdown("---")
 
 
-# ── 3. PLANILHA E GERAÇÃO ────────────────────────────────────────────────────
-# Esta etapa lê a planilha, valida os dados e gera o lote de PDFs em ordem selecionada.
-st.subheader("📊 Planilha de alunos")
+# ── 3. PLANILHAS E GERAÇÃO ───────────────────────────────────────────────────
+# Esta etapa lê até 5 planilhas, valida os dados e gera o lote de PDFs.
+st.subheader("📊 Planilhas de alunos (máx. 5 | 1 MB cada)")
 
-arquivo_upload = st.file_uploader(
-    "Arraste ou selecione a sua planilha Excel (.xlsx)", type=["xlsx"]
+LIMITE_PLANILHAS = 5
+LIMITE_PLANILHA_MB = 1
+LIMITE_PLANILHA_BYTES = LIMITE_PLANILHA_MB * 1024 * 1024
+
+arquivos_upload = st.file_uploader(
+    "Arraste ou selecione as planilhas Excel (.xlsx) — uma por unidade educacional",
+    type=["xlsx"],
+    accept_multiple_files=True,
+    help=f"Máximo: {LIMITE_PLANILHAS} arquivo(s). Tamanho máximo: {LIMITE_PLANILHA_MB} MB por planilha.",
 )
 
-if arquivo_upload is not None:
-    try:
-        df = pd.read_excel(arquivo_upload)
-        df.columns = df.columns.str.strip()
-        df = df.dropna(subset=['EDUCANDO'])
-        df = df[df['EDUCANDO'].astype(str).str.strip().str.upper() != 'TOTAL']
-
-        st.success(f"📊 Sucesso! {len(df)} registros de alunos encontrados.")
-
-        coluna_ordenacao = st.selectbox(
-            "Ordenar certificados por",
-            options=["EDUCANDO", "TURMA ESP", "TURMA PROF"],
-            index=0,
-            help="Escolha a coluna usada para organizar os certificados em ordem alfabética.",
+if arquivos_upload:
+    if len(arquivos_upload) > LIMITE_PLANILHAS:
+        st.error(
+            f"❌ Limite excedido: enviado(s) {len(arquivos_upload)} arquivo(s). "
+            f"Máximo permitido: {LIMITE_PLANILHAS}."
         )
+    else:
+        # Valida tamanho de cada planilha
+        planilhas_validas = []
+        erros_tamanho = []
+        for arquivo in arquivos_upload:
+            if arquivo.size > LIMITE_PLANILHA_BYTES:
+                tamanho_mb = arquivo.size / (1024 * 1024)
+                erros_tamanho.append(f"❌ {arquivo.name}: {tamanho_mb:.1f} MB (limite: {LIMITE_PLANILHA_MB} MB)")
+            else:
+                planilhas_validas.append(arquivo)
 
-        if coluna_ordenacao in df.columns:
-            df_ordenado = df.sort_values(
-                by=coluna_ordenacao,
-                key=lambda s: s.astype(str).str.strip().str.upper(),
-                na_position='last',
-                ignore_index=True,
-            )
-        else:
-            st.warning(
-                f"⚠️ A coluna '{coluna_ordenacao}' não foi encontrada na planilha; usando 'EDUCANDO' como fallback."
-            )
-            df_ordenado = df.sort_values(
-                by='EDUCANDO',
-                key=lambda s: s.astype(str).str.strip().str.upper(),
-                na_position='last',
-                ignore_index=True,
+        if erros_tamanho:
+            for e in erros_tamanho:
+                st.error(e)
+
+        if planilhas_validas:
+            # Carrega e processa cada planilha
+            dados_planilhas = []
+            coluna_ordenacao = st.selectbox(
+                "Ordenar certificados por",
+                options=["EDUCANDO", "TURMA ESP", "TURMA PROF"],
+                index=0,
+                help="Escolha a coluna usada para organizar os certificados em ordem alfabética.",
             )
 
-        # ── Validação: C.H ESP e C.H PROF nunca devem estar preenchidos juntos ──
-        col_ch_esp  = next((c for c in df.columns if 'C.H ESP'  in c.upper()), None)
-        col_ch_prof = next((c for c in df.columns if 'C.H PROF' in c.upper()), None)
+            st.markdown("---")
+            st.subheader("📋 Resumo das planilhas")
 
-        conflitos = []
-        if col_ch_esp and col_ch_prof:
-            mascara = df[col_ch_esp].notna() & (df[col_ch_esp].astype(str).str.strip() != '') & \
-                      df[col_ch_prof].notna() & (df[col_ch_prof].astype(str).str.strip() != '')
-            conflitos = df.loc[mascara, 'EDUCANDO'].tolist()
+            for arquivo in planilhas_validas:
+                try:
+                    df = pd.read_excel(arquivo)
+                    df.columns = df.columns.str.strip()
+                    df = df.dropna(subset=['EDUCANDO'])
+                    df = df[df['EDUCANDO'].astype(str).str.strip().str.upper() != 'TOTAL']
 
-        if conflitos:
-            st.error(
-                "❌ Os alunos abaixo têm **C.H ESP e C.H PROF preenchidos na mesma linha**. "
-                "Corrija a planilha antes de gerar os certificados:\n\n"
-                + "\n".join(f"- {nome}" for nome in conflitos)
-            )
-        elif st.button("🚀 Gerar PDFs em Lote"):
+                    # Detecta coluna Centro de Custo nesta planilha
+                    col_cc = next((c for c in df.columns if 'CENTRO DE CUSTO' in c.upper()), None)
+                    centros_de_custo = []
+                    if col_cc:
+                        centros_de_custo = df[col_cc].dropna().astype(str).str.strip().unique().tolist()
+                        centros_de_custo = [c for c in centros_de_custo if c]
+
+                    # Validação: C.H ESP e C.H PROF nunca devem estar preenchidos juntos
+                    col_ch_esp = next((c for c in df.columns if 'C.H ESP' in c.upper()), None)
+                    col_ch_prof = next((c for c in df.columns if 'C.H PROF' in c.upper()), None)
+                    conflitos = []
+                    if col_ch_esp and col_ch_prof:
+                        mascara = (
+                            df[col_ch_esp].notna()
+                            & (df[col_ch_esp].astype(str).str.strip() != "")
+                            & df[col_ch_prof].notna()
+                            & (df[col_ch_prof].astype(str).str.strip() != "")
+                        )
+                        conflitos = df.loc[mascara, 'EDUCANDO'].tolist()
+
+                    # Lista fundos disponíveis
+                    fundos_disponiveis = {}
+                    if os.path.isdir(pasta_modelos):
+                        for arq in os.listdir(pasta_modelos):
+                            nome_base, ext = os.path.splitext(arq)
+                            if ext.lower() in (".png", ".jpg", ".jpeg"):
+                                fundos_disponiveis[nome_base] = os.path.join(pasta_modelos, arq)
+
+                    # Mostra resumo da planilha
+                    with st.expander(f"📄 {arquivo.name} ({len(df)} alunos)", expanded=False):
+                        if col_cc:
+                            st.caption("Centro(s) de Custo encontrados:")
+                            for cc in centros_de_custo:
+                                if cc in fundos_disponiveis:
+                                    st.markdown(f"  ✅ **{cc}** → `{os.path.basename(fundos_disponiveis[cc])}`")
+                                else:
+                                    st.markdown(f"  ⚠️ **{cc}** → fundo padrão")
+                        else:
+                            st.caption("⚠️ Coluna 'CENTRO DE CUSTO' não encontrada — usará fundo padrão.")
+                        if conflitos:
+                            st.error(
+                                "Conflito: C.H ESP e C.H PROF preenchidos juntos para: "
+                                + ", ".join(conflitos[:5])
+                                + ("..." if len(conflitos) > 5 else "")
+                            )
+
+                    dados_planilhas.append({
+                        "nome_arquivo": arquivo.name,
+                        "df": df,
+                        "col_cc": col_cc,
+                        "fundos_disponiveis": fundos_disponiveis,
+                        "conflitos": conflitos,
+                    })
+
+                    st.success(f"✅ {arquivo.name}: {len(df)} registros carregados.")
+
+                except Exception as e:
+                    st.error(f"❌ Erro ao ler {arquivo.name}: {e}")
+
+
+
+        # Botão de geração
+        if dados_planilhas and st.button("🚀 Gerar PDFs em Lote"):
             barra_progresso = st.progress(0)
             status_texto = st.empty()
 
             zip_buffer = io.BytesIO()
+            total_geral = sum(len(p["df"]) for p in dados_planilhas)
+            contador = 0
 
             with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                total = len(df_ordenado)
-                for index, (_, linha) in enumerate(df_ordenado.iterrows()):
-                    nome_aluno = str(linha['EDUCANDO']).strip()
-                    status_texto.text(f"Renderizando ({index+1}/{total}): {nome_aluno}")
+                for plano in dados_planilhas:
+                    df = plano["df"]
+                    nome_base = os.path.splitext(plano["nome_arquivo"])[0]
+                    col_cc = plano["col_cc"]
+                    fundos_disp = plano["fundos_disponiveis"]
 
-                    pdf_gerado = pdf_engine.criar_certificado_em_memoria(
-                        linha, tamanho=tamanho_escolhido
-                    )
+                    # Ordena por coluna escolhida (fallback EDUCANDO)
+                    if coluna_ordenacao in df.columns:
+                        df_ord = df.sort_values(
+                            by=coluna_ordenacao,
+                            key=lambda s: s.astype(str).str.strip().str.upper(),
+                            na_position="last",
+                            ignore_index=True,
+                        )
+                    else:
+                        df_ord = df.sort_values(
+                            by="EDUCANDO",
+                            key=lambda s: s.astype(str).str.strip().str.upper(),
+                            na_position="last",
+                            ignore_index=True,
+                        )
 
-                    nome_zip = f"Certificado_{nome_aluno.replace(' ', '_')}.pdf"
-                    zip_file.writestr(nome_zip, pdf_gerado.getvalue())
+                    for _, linha in df_ord.iterrows():
+                        nome_aluno = str(linha["EDUCANDO"]).strip()
+                        status_texto.text(
+                            f"Renderizando ({contador+1}/{total_geral}): {nome_aluno} [{nome_base}]"
+                        )
 
-                    barra_progresso.progress((index + 1) / total)
+                        # Determina o fundo adequado com base no Centro de Custo
+                        caminho_fundo = None
+                        if col_cc:
+                            cc_valor = str(linha.get(col_cc, "")).strip()
+                            if cc_valor and cc_valor in fundos_disp:
+                                caminho_fundo = fundos_disp[cc_valor]
+
+                        pdf_gerado = pdf_engine.criar_certificado_em_memoria(
+                            linha, tamanho=tamanho_escolhido, caminho_fundo=caminho_fundo
+                        )
+
+                        nome_zip = f"{nome_base}/Certificado_{nome_aluno.replace(' ', '_')}.pdf"
+                        zip_file.writestr(nome_zip, pdf_gerado.getvalue())
+
+                        contador += 1
+                        barra_progresso.progress(contador / total_geral)
 
             status_texto.text("✨ Tudo pronto! O lote de certificados foi processado.")
             barra_progresso.empty()
@@ -207,17 +323,11 @@ if arquivo_upload is not None:
                 mime="application/zip",
             )
 
-    except Exception as e:
-        st.error(f"❌ Ocorreu um problema ao rodar a planilha: {e}")
 
 
 # ── RODAPÉ ────────────────────────────────────────────────────────────────────
 st.markdown("---")
 st.markdown(
-    f"""
-    <div style="text-align: center; color: #888; font-size: 0.8rem; padding: 8px 0 4px 0;">
-        © {date.today().year} <strong>FMtic Service Desk</strong> — Todos os direitos reservados
-    </div>
-    """,
+    _carregar_asset("footer.html").format(ano=date.today().year),
     unsafe_allow_html=True,
 )

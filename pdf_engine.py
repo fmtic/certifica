@@ -23,7 +23,13 @@ COR_NOME  = colors.HexColor('#004b8d')
 COR_TEXTO = colors.HexColor('#333333')
 COR_TH    = colors.HexColor('#004b8d')
 
-STATUS_CERTIFICADO = {'APROVADO', 'CONCLUINTE', 'PARTICIPANTE'}
+STATUS_CERTIFICADO = {
+    'APROVADO',
+    'CONCLUINTE',
+    'CONCLUIU',
+    'PARTICIPANTE',
+    'PARTICIPOU',
+}
 
 # Limite de caracteres do nome do educando antes de reduzir a fonte.
 LIMITE_CARACTERES_NOME = 30
@@ -259,28 +265,39 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict,
 
 
 def _coletar_linhas(dados) -> list:
-    """Extrai as linhas da tabela dos dados do aluno (sem carga horária)."""
+    """Extrai as linhas da tabela dos dados do aluno (sem carga horária).
+
+    Regra de prioridade: se SITUAÇÃO FNAL PROF estiver preenchida com um
+    valor válido (Concluinte, Concluiu, Aprovado, Participante, Participou),
+    desconsidera SITUAÇÃO FINAL ESP e C.H ESP para aquela linha.
+    """
     linhas = []
 
     # Profissionalizante
     disciplina_prof = _valor(dados, 'DISCIPLINA PROF')
     situacao_prof = _valor(dados, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
-    if _texto_preenchido(disciplina_prof) and _status_permite_certificado(situacao_prof):
+
+    prof_valido = (
+        _texto_preenchido(disciplina_prof)
+        and _status_valido(situacao_prof)
+    )
+
+    if prof_valido:
         linhas.append((
             _texto(disciplina_prof).strip(),
             _texto(_valor(dados, 'EDUCADOR PROF')),
         ))
-
-    # Esporte
-    disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
-    situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
-    if _texto_preenchido(disciplina_esp) and _status_permite_certificado(situacao_esp):
-        materia = _texto(disciplina_esp).strip()
-        nivel = _texto(_valor(dados, 'NÍVEL'), 'Básico')
-        linhas.append((
-            f'{materia} - {nivel}',
-            _texto(_valor(dados, 'EDUCADOR ESP')),
-        ))
+    else:
+        # Esporte — só considera se PROF não tiver status válido preenchido
+        disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
+        situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
+        if _texto_preenchido(disciplina_esp) and _status_permite_certificado(situacao_esp):
+            materia = _texto(disciplina_esp).strip()
+            nivel = _texto(_valor(dados, 'NÍVEL'), 'Básico')
+            linhas.append((
+                f'{materia} - {nivel}',
+                _texto(_valor(dados, 'EDUCADOR ESP')),
+            ))
 
     return linhas
 
@@ -306,28 +323,93 @@ def _carga_horaria_total(dados) -> str:
     return f'Carga Horária Total: {valor}h.'
 
 
+def _quebrar_linhas_texto(texto: str) -> str:
+    """Insere quebras de linha automáticas no texto de conclusão do certificado.
+
+    Regras:
+    - quebra antes de 'Programa' (ex.: 'Programa Profissionalizante');
+    - quebra antes de 'Nº semestre' (ex.: '2º semestre de 2026');
+    - preserva quebras de linha já existentes no texto (Alt+Enter na planilha);
+    - textos sem esses padrões são retornados inalterados.
+    """
+    linhas = []
+    for linha in str(texto).split('\n'):
+        linha = re.sub(r'\s+', ' ', linha).strip()
+        if not linha:
+            continue
+        linha = re.sub(r'(?i)\b(Programa)\b', r'\n\1', linha)
+        linha = re.sub(r'(?i)\b(\d{1,2}º\s+semestre)\b', r'\n\1', linha)
+        linhas.extend(l.strip() for l in linha.split('\n') if l.strip())
+    return '\n'.join(linhas)
+
+
+def _caminho_fundo_por_centro_custo(centro_custo: str) -> str | None:
+    """Busca arquivo de fundo em modelos_certificado/ cujo nome corresponda ao centro de custo.
+
+    Aceita formatos .png, .jpg, .jpeg. A comparação é feita ignorando acentos,
+    maiúsculas/minúsculas e espaços extras. Se não encontrar correspondência,
+    retorna None para que o fundo padrão (constants.PATH_FUNDO) seja usado.
+    """
+    if not centro_custo:
+        return None
+
+    pasta_modelos = os.path.join(constants.BASE_DIR, 'modelos_certificado')
+    if not os.path.isdir(pasta_modelos):
+        return None
+
+    # Normaliza o nome do centro de custo para comparação
+    alvo = _sem_acentos(str(centro_custo)).strip().lower()
+    alvo = re.sub(r'\s+', ' ', alvo)
+
+    # Extensões aceitas
+    extensoes = ('.png', '.jpg', '.jpeg')
+
+    for arquivo in os.listdir(pasta_modelos):
+        nome_base, ext = os.path.splitext(arquivo)
+        if ext.lower() not in extensoes:
+            continue
+        nome_normalizado = _sem_acentos(nome_base).strip().lower()
+        nome_normalizado = re.sub(r'\s+', ' ', nome_normalizado)
+        if nome_normalizado == alvo:
+            return os.path.join(pasta_modelos, arquivo)
+
+    return None
+
+
 def _texto_certificado(dados_aluno) -> str:
-    """Escolhe o texto coerente com as modalidades presentes na linha."""
+    """Escolhe o texto coerente com as modalidades presentes na linha.
+
+    Regra de prioridade: se SITUAÇÃO FNAL PROF estiver preenchida com um
+    valor válido, considera apenas a modalidade profissionalizante,
+    desconsiderando Esporte.
+    """
     disciplina_prof = _valor(dados_aluno, 'DISCIPLINA PROF')
     situacao_prof = _valor(dados_aluno, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
     disciplina_esp = _valor(dados_aluno, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
     situacao_esp = _valor(dados_aluno, 'SITUAÇÃO FINAL ESP')
 
-    prof_ativo = (
+    prof_valido = (
         _texto_preenchido(disciplina_prof)
-        and _status_permite_certificado(situacao_prof)
+        and _status_valido(situacao_prof)
     )
-    esp_ativo = (
+    esp_valido = (
         _texto_preenchido(disciplina_esp)
-        and _status_permite_certificado(situacao_esp)
+        and _status_valido(situacao_esp)
     )
 
     texto_prof = _valor(dados_aluno, 'TEXTO PROFISISONALIZANTE', 'TEXTO PROFISSIONALIZANTE')
     texto_esp = _valor(dados_aluno, 'TEXTO ESPORTE')
 
-    if prof_ativo and _texto_preenchido(texto_prof):
+    # Prioridade: PROF primeiro
+    if prof_valido and _texto_preenchido(texto_prof):
         return _texto(texto_prof)
-    if esp_ativo and _texto_preenchido(texto_esp):
+    if prof_valido and _texto_preenchido(texto_esp):
+        return _texto(texto_esp)
+    if prof_valido:
+        return 'concluiu com sucesso as atividades do Projeto Grael.'
+
+    # ESP só se PROF não estiver válido
+    if esp_valido and _texto_preenchido(texto_esp):
         return _texto(texto_esp)
     if _texto_preenchido(texto_prof):
         return _texto(texto_prof)
@@ -341,7 +423,8 @@ def _texto_certificado(dados_aluno) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def criar_certificado_em_memoria(dados_aluno,
-                                  tamanho: str = 'A4') -> io.BytesIO:
+                                  tamanho: str = 'A4',
+                                  caminho_fundo: str | None = None) -> io.BytesIO:
     """
     Gera o certificado PDF em memória e retorna um BytesIO pronto para leitura.
 
@@ -350,6 +433,8 @@ def criar_certificado_em_memoria(dados_aluno,
     dados_aluno : linha do DataFrame com os dados do aluno.
     tamanho     : chave do dicionário TAMANHOS_DISPONIVEIS ('A3', 'A4', 'A5', 'Carta').
                   Padrão: 'A4'.
+    caminho_fundo : caminho opcional para imagem de fundo. Se fornecido e existir,
+                   será usado em vez de constants.PATH_FUNDO.
     """
     pagesize_base = TAMANHOS_DISPONIVEIS.get(tamanho, A4)
     pagesize = landscape(pagesize_base)
@@ -371,7 +456,7 @@ def criar_certificado_em_memoria(dados_aluno,
     c.drawCentredString(lyt['safe_center'], lyt['y_nome'], nome)
 
     # Texto de conclusão
-    texto_raw = _texto_certificado(dados_aluno)
+    texto_raw = _quebrar_linhas_texto(_texto_certificado(dados_aluno))
 
     font_corpo = lyt['font_corpo']
     y_txt = lyt['y_txt_start']
@@ -395,8 +480,9 @@ def criar_certificado_em_memoria(dados_aluno,
     # ── Fundo ────────────────────────────────────────────────────────────────
     buf_fundo = io.BytesIO()
     cf = canvas.Canvas(buf_fundo, pagesize=pagesize)
-    if os.path.exists(constants.PATH_FUNDO):
-        cf.drawImage(constants.PATH_FUNDO, 0, 0, width=W, height=H)
+    caminho_usado = caminho_fundo if caminho_fundo and os.path.exists(caminho_fundo) else constants.PATH_FUNDO
+    if os.path.exists(caminho_usado):
+        cf.drawImage(caminho_usado, 0, 0, width=W, height=H)
     else:
         cf.setFillColor(colors.white)
         cf.rect(0, 0, W, H, fill=1, stroke=0)
