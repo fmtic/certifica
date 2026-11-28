@@ -101,8 +101,8 @@ Para que a assinatura seja exibida automaticamente, coloque um arquivo PNG na pa
 
 Exemplo:
 
-- Nome no Excel: Karoline Faria
-- Arquivo esperado: karoline_faria.png
+- Nome no Excel: Zezinho Faria
+- Arquivo esperado: zezinho_faria.png
 
 Se o arquivo não existir, o sistema exibe apenas o nome do educador.
 
