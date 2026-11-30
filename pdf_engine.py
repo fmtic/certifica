@@ -118,13 +118,102 @@ def _normalizar_chave(txt: str) -> str:
     return re.sub(r'\s+', ' ', txt).strip()
 
 
+def _normalizar_variacoes(txt: str) -> list:
+    """Gera variações normalizadas de um nome de coluna para matching flexível.
+
+    Remove acentos, uppercase, remove espaços extras, e também tenta:
+    - remover 'FINAL' (ex.: 'SITUACAO FINAL PROF' → 'SITUACAO PROF')
+    - expandir abreviações (PROF → PROFISSIONALIZANTE, ESP → ESPORTE)
+    - contrair abreviações (PROFISSIONALIZANTE → PROF, ESPORTE → ESP)
+    Isso permite casar colunas como 'SITUAÇÃO PROFISSIONALIZANTE'
+    com buscas por 'SITUAÇÃO FINAL PROF'.
+    """
+    base = _normalizar_chave(txt)
+    variacoes = [base]
+
+    # Remove 'FINAL'
+    sem_final = re.sub(r'\bFINAL\s*', '', base).strip()
+    if sem_final and sem_final != base:
+        variacoes.append(sem_final)
+
+    # Expande abreviações
+    expandido = base
+    expandido = re.sub(r'\bPROF\b', 'PROFISSIONALIZANTE', expandido)
+    expandido = re.sub(r'\bESP\b', 'ESPORTE', expandido)
+    if expandido != base:
+        variacoes.append(expandido)
+
+    # Contrair abreviações
+    contraido = base
+    contraido = re.sub(r'\bPROFISSIONALIZANTE\b', 'PROF', contraido)
+    contraido = re.sub(r'\bESPORTE\b', 'ESP', contraido)
+    if contraido != base:
+        variacoes.append(contraido)
+
+    # Remove 'FINAL' após expansão/contração
+    for v in [expandido, contraido]:
+        sem_f = re.sub(r'\bFINAL\s*', '', v).strip()
+        if sem_f and sem_f != base:
+            variacoes.append(sem_f)
+
+    # Variações para carga horária (C.H / C.H. / CH / CARGA HORARIA)
+    for v in list(variacoes):
+        if re.search(r'\b(C\.H\.|C\.H|CH\.|CH|CARGA HORARIA)\b', v):
+            for prefixo in ['C.H', 'C.H.', 'CH', 'CH.', 'CARGA HORARIA']:
+                v_ch = re.sub(r'\b(C\.H\.|C\.H|CH\.|CH|CARGA HORARIA)\b', prefixo, v)
+                variacoes.append(v_ch)
+
+    # Tolera grafias comuns nas planilhas: PROFISSIONALIZANTE sem o "I"
+    # (ex.: 'DISCIPLINA PROFISSIONALZANTE') e a forma correta.
+    corrigidas = []
+    for v in variacoes:
+        corrigidas.append(v)
+        sem_i = re.sub(r'\bPROFISSIONALIZANTE\b', 'PROFISSIONALZANTE', v)
+        if sem_i != v:
+            corrigidas.append(sem_i)
+        com_i = re.sub(r'\bPROFISSIONALZANTE\b', 'PROFISSIONALIZANTE', v)
+        if com_i != v:
+            corrigidas.append(com_i)
+    variacoes = corrigidas
+
+    # Tolera 'FINAL' colado ao termo anterior (ex.: 'SITUAÇÃOFINAL ESP')
+    coladas = []
+    for v in variacoes:
+        colada = re.sub(r'\s+FINAL\b', 'FINAL', v)
+        if colada != v:
+            coladas.append(colada)
+    variacoes.extend(coladas)
+
+    # Remove duplicatas preservando ordem
+    seen = set()
+    unicas = []
+    for v in variacoes:
+        if v not in seen:
+            seen.add(v)
+            unicas.append(v)
+    return unicas
+
+
 def _valor(dados, *colunas, padrao=None):
-    """Busca uma coluna aceitando variações de espaços, quebras e acentos."""
+    """Busca uma coluna aceitando variações de espaços, quebras e acentos.
+
+    Agora tenta matching flexível: se a coluna exata não for encontrada,
+    tenta variações sem/ com 'FINAL' e com abreviações expandidas/contradas.
+    """
     mapa = {_normalizar_chave(col): col for col in getattr(dados, 'index', [])}
-    for coluna in colunas:
-        original = mapa.get(_normalizar_chave(coluna))
+
+    for coluna_solicitada in colunas:
+        # 1. Tentativa exata primeiro
+        original = mapa.get(_normalizar_chave(coluna_solicitada))
         if original is not None:
             return dados.get(original, padrao)
+
+        # 2. Tentar variações (sem FINAL, abreviações expandidas/contradas)
+        for variacao in _normalizar_variacoes(coluna_solicitada):
+            original = mapa.get(variacao)
+            if original is not None:
+                return dados.get(original, padrao)
+
     return padrao
 
 
@@ -140,8 +229,19 @@ def _status_valido(valor) -> bool:
     return _normalizar_chave(_texto(valor)) in STATUS_CERTIFICADO
 
 
-def _status_permite_certificado(valor) -> bool:
-    return not _texto_preenchido(valor) or _status_valido(valor)
+def _tem_status_valido(dados) -> bool:
+    """Verifica se pelo menos uma das colunas de situação tem STATUS_CERTIFICADO válido.
+
+    Checa SITUAÇÃO PROFISSIONALIZANTE e SITUAÇÃO ESPORTE (aceitando variações
+    com/sem 'FINAL' e abreviações PROF/ESP).
+
+    Retorna True se pelo menos uma das colunas tiver um dos valores:
+    APROVADO, CONCLUINTE, CONCLUIU, PARTICIPANTE, PARTICIPOU.
+    """
+    situacao_prof = _valor(dados, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
+    situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
+
+    return _status_valido(situacao_prof) or _status_valido(situacao_esp)
 
 
 def _slug_arquivo(nome: str) -> str:
@@ -231,7 +331,9 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict,
             font_nome = max(8, font_tc - 1)
             nome_y = mid - font_nome * 0.15
             sig_bottom = nome_y + font_nome + sig_name_gap - 6.0
-            sig_top_limite = y_top + font_th * 0.15
+            # A assinatura fica dentro da faixa da própria linha. Na primeira
+            # linha é permitido ocupar também o espaço até o cabeçalho.
+            sig_top_limite = y + 2
             if y == y_top - sep:
                 sig_top_limite = y_top + font_th * 1.00
             sig_h_disponivel = max(1, sig_top_limite - sig_bottom)
@@ -267,37 +369,43 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict,
 def _coletar_linhas(dados) -> list:
     """Extrai as linhas da tabela dos dados do aluno (sem carga horária).
 
-    Regra de prioridade: se SITUAÇÃO FNAL PROF estiver preenchida com um
-    valor válido (Concluinte, Concluiu, Aprovado, Participante, Participou),
-    desconsidera SITUAÇÃO FINAL ESP e C.H ESP para aquela linha.
+    A linha de PROFISSIONALIZANTE é sempre incluída primeiro (acima) e a de
+    ESPORTE depois (abaixo).
+
+    Inclui a linha quando a disciplina está preenchida e:
+    - a situação da modalidade é válida (APROVADO, CONCLUINTE, CONCLUIU,
+      PARTICIPANTE ou PARTICIPOU); ou
+    - a situação de ESPORTE está vazia e a de PROFISSIONALIZANTE é válida
+      (o certificado do programa já garante a disciplina de esporte).
     """
     linhas = []
 
-    # Profissionalizante
+    # Profissionalizante (sempre acima do esporte)
     disciplina_prof = _valor(dados, 'DISCIPLINA PROF')
     situacao_prof = _valor(dados, 'SITUAÇÃO FNAL PROF', 'SITUAÇÃO FINAL PROF')
+    prof_valida = _texto_preenchido(disciplina_prof) and _status_valido(situacao_prof)
 
-    prof_valido = (
-        _texto_preenchido(disciplina_prof)
-        and _status_valido(situacao_prof)
-    )
-
-    if prof_valido:
+    if prof_valida:
         linhas.append((
             _texto(disciplina_prof).strip(),
             _texto(_valor(dados, 'EDUCADOR PROF')),
         ))
-    else:
-        # Esporte — só considera se PROF não tiver status válido preenchido
-        disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
-        situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
-        if _texto_preenchido(disciplina_esp) and _status_permite_certificado(situacao_esp):
-            materia = _texto(disciplina_esp).strip()
-            nivel = _texto(_valor(dados, 'NÍVEL'), 'Básico')
-            linhas.append((
-                f'{materia} - {nivel}',
-                _texto(_valor(dados, 'EDUCADOR ESP')),
-            ))
+
+    # Esporte
+    disciplina_esp = _valor(dados, 'DISCIPLNA ESPORTE', 'DISCIPLINA ESPORTE')
+    situacao_esp = _valor(dados, 'SITUAÇÃO FINAL ESP')
+
+    esp_status_ok = _status_valido(situacao_esp) or (
+        not _texto_preenchido(situacao_esp) and _status_valido(situacao_prof)
+    )
+    if _texto_preenchido(disciplina_esp) and esp_status_ok:
+        materia = _texto(disciplina_esp).strip()
+        nivel = _texto(_valor(dados, 'NÍVEL'))
+        modulo = f'{materia} - {nivel}' if nivel else materia
+        linhas.append((
+            modulo,
+            _texto(_valor(dados, 'EDUCADOR ESP')),
+        ))
 
     return linhas
 
@@ -306,16 +414,19 @@ def _carga_horaria_total(dados) -> str:
     """
     Retorna a string da carga horária total no formato 'Carga Horária Total: XXXh.'
 
-    Regra: usa a coluna C.H TOTAL, que já é a soma das cargas horárias.
+    Regra: usa a coluna C.H TOTAL (ou variações como C.H. TOTAL, CH TOTAL, etc.).
     O valor deve estar preenchido e ser maior que 0 — validação feita em app.py.
     """
-    ch_total = _valor(dados, 'C.H TOTAL')
+    ch_total = _valor(dados, 'C.H TOTAL', 'C.H. TOTAL', 'CH TOTAL', 'CARGA HORARIA TOTAL')
 
     if _texto_preenchido(ch_total):
-        valor = _texto(ch_total).replace('.0', '')
+        # Trata números, strings como '40', '40,0', '40h', '40 horas'
+        valor_limpo = re.sub(r'[^\d,.]', '', str(ch_total)).replace(',', '.')
         try:
-            if float(valor) <= 0:
+            val_float = float(valor_limpo)
+            if val_float <= 0:
                 return ''
+            valor = str(int(val_float)) if val_float.is_integer() else str(val_float)
         except ValueError:
             return ''
     else:

@@ -6,11 +6,13 @@ opções de layout e gerar um pacote ZIP com os certificados em PDF.
 
 import io
 import os
+import re
 import zipfile
 from datetime import date
 
 import pandas as pd
 import streamlit as st
+from pypdf import PdfReader, PdfWriter
 
 import constants
 import pdf_engine
@@ -26,6 +28,66 @@ def _carregar_asset(nome: str) -> str:
 # ── Constantes ────────────────────────────────────────────────────────────────
 LIMITE_FUNDO_MB    = 1
 LIMITE_FUNDO_BYTES = LIMITE_FUNDO_MB * 1024 * 1024
+
+
+def _chave_coluna(nome) -> str:
+    """Chave normalizada de nome de coluna: sem acentos, só A-Z0-9."""
+    return re.sub(r'[^A-Z0-9]', '', pdf_engine._sem_acentos(str(nome)).upper())
+
+
+def _coluna_contendo(df, trecho: str):
+    """Retorna a primeira coluna compatível com o trecho informado.
+
+    Ignora acentos, maiúsculas, espaços, quebras de linha e pontuação, e
+    aceita as variações do pdf_engine — ex.: 'C.H TOTAL' casa com
+    'C.H. TOTAL', 'CH TOTAL' e 'CARGA HORARIA TOTAL'.
+    """
+    alvos = {_chave_coluna(t) for t in [trecho] + pdf_engine._normalizar_variacoes(trecho)}
+    alvos.discard('')
+    for c in df.columns:
+        kc = _chave_coluna(c)
+        if any(a == kc or a in kc for a in alvos):
+            return c
+    return None
+
+def _extrair_ch_total(valor):
+    """Extrai o valor numérico de uma célula de carga horária total.
+
+    Aceita inteiros, floats, strings numéricas ('40', '51,0', '51.0') e
+    sufixos de texto ('40h', '40 h'). Retorna None quando não há valor
+    numérico utilizável.
+    """
+    if valor is None or pd.isna(valor):
+        return None
+    if isinstance(valor, (int, float)):
+        return float(valor)
+    limpo = re.sub(r'[^\d,.]', '', str(valor)).replace(',', '.')
+    if not limpo:
+        return None
+    try:
+        return float(limpo)
+    except ValueError:
+        return None
+
+
+def _aluno_apto(linha, col_ch_total, col_ch_esp=None, col_ch_prof=None):
+    """Verifica se o aluno da linha está apto a receber certificado.
+
+    Retorna tupla (apto, motivo):
+    - apto=True, motivo=None: status válido e C.H TOTAL numérica > 0.
+    - motivo='sem_status': nenhuma coluna de situação tem status válido.
+    - motivo='sem_coluna_ch_total': coluna de carga horária total ausente.
+    - motivo='ch_invalida': C.H TOTAL vazia, não numérica ou <= 0.
+    """
+    if not pdf_engine._tem_status_valido(linha):
+        return False, 'sem_status'
+    if not col_ch_total:
+        return False, 'sem_coluna_ch_total'
+    ch = _extrair_ch_total(linha.get(col_ch_total))
+    if ch is None or ch <= 0:
+        return False, 'ch_invalida'
+    return True, None
+
 
 OPCOES_TAMANHO = list(pdf_engine.TAMANHOS_DISPONIVEIS.keys())  # ['A3','A4','A5','Carta']
 TAMANHO_PADRAO = 'A4'
@@ -198,15 +260,15 @@ if arquivos_upload:
                     df = df[df['EDUCANDO'].astype(str).str.strip().str.upper() != 'TOTAL']
 
                     # Detecta coluna Centro de Custo nesta planilha
-                    col_cc = next((c for c in df.columns if 'CENTRO DE CUSTO' in c.upper()), None)
+                    col_cc = _coluna_contendo(df, "CENTRO DE CUSTO")
                     centros_de_custo = []
                     if col_cc:
                         centros_de_custo = df[col_cc].dropna().astype(str).str.strip().unique().tolist()
                         centros_de_custo = [c for c in centros_de_custo if c]
 
                     # Validação: C.H ESP e C.H PROF nunca devem estar preenchidos juntos
-                    col_ch_esp = next((c for c in df.columns if 'C.H ESP' in c.upper()), None)
-                    col_ch_prof = next((c for c in df.columns if 'C.H PROF' in c.upper()), None)
+                    col_ch_esp = _coluna_contendo(df, 'C.H ESP')
+                    col_ch_prof = _coluna_contendo(df, 'C.H PROF')
                     conflitos = []
                     if col_ch_esp and col_ch_prof:
                         mascara = (
@@ -218,18 +280,33 @@ if arquivos_upload:
                         conflitos = df.loc[mascara, 'EDUCANDO'].tolist()
 
                     # Validação: C.H TOTAL deve estar preenchida com valores acima de 0
-                    col_ch_total = next((c for c in df.columns if 'C.H TOTAL' in c.upper()), None)
-                    erros_ch_total = []
+                    col_ch_total = _coluna_contendo(df, 'C.H TOTAL')
+                    erros_ch_total_nao_preenchida = []
+                    erros_ch_total_valor_invalido = []
                     if col_ch_total:
                         ch_total_num = pd.to_numeric(df[col_ch_total], errors='coerce')
-                        mascara_ch_total = (
+                        # 1. Células vazias / não preenchidas
+                        mascara_nao_preenchida = (
                             df[col_ch_total].isna()
                             | (df[col_ch_total].astype(str).str.strip() == "")
-                            | (ch_total_num.fillna(0) <= 0)
                         )
-                        erros_ch_total = df.loc[mascara_ch_total, 'EDUCANDO'].tolist()
+                        # 2. Valores numéricos <= 0 (apenas valores realmente numéricos)
+                        mascara_valor_invalido = (
+                            ch_total_num.notna()
+                            & (ch_total_num <= 0)
+                        )
+                        erros_ch_total_nao_preenchida = df.loc[mascara_nao_preenchida, 'EDUCANDO'].tolist()
+                        erros_ch_total_valor_invalido = df.loc[mascara_valor_invalido, 'EDUCANDO'].tolist()
+                        erros_ch_total = erros_ch_total_nao_preenchida + erros_ch_total_valor_invalido
                     else:
                         erros_ch_total = df['EDUCANDO'].tolist()
+
+                    # Validação: status de certificado deve estar preenchido em pelo menos uma coluna
+                    erros_status_planilha = []
+                    for _, linha in df.iterrows():
+                        nome_aluno = str(linha["EDUCANDO"]).strip()
+                        if not pdf_engine._tem_status_valido(linha):
+                            erros_status_planilha.append(nome_aluno)
 
                     # Lista fundos disponíveis
                     fundos_disponiveis = {}
@@ -256,12 +333,37 @@ if arquivos_upload:
                                 + ", ".join(conflitos[:5])
                                 + ("..." if len(conflitos) > 5 else "")
                             )
-                        if erros_ch_total:
+                        if erros_ch_total_nao_preenchida:
                             st.error(
-                                "C.H TOTAL não preenchida ou com valor igual a 0 para: "
-                                + ", ".join(erros_ch_total[:5])
-                                + ("..." if len(erros_ch_total) > 5 else "")
+                                "C.H TOTAL não preenchida para: "
+                                + ", ".join(erros_ch_total_nao_preenchida[:5])
+                                + ("..." if len(erros_ch_total_nao_preenchida) > 5 else "")
                             )
+                        if erros_ch_total_valor_invalido:
+                            st.error(
+                                "C.H TOTAL com valor igual a 0 ou menor para: "
+                                + ", ".join(erros_ch_total_valor_invalido[:5])
+                                + ("..." if len(erros_ch_total_valor_invalido) > 5 else "")
+                            )
+                        erros_planilha_lista = (
+                            erros_ch_total_nao_preenchida
+                            + erros_ch_total_valor_invalido
+                            + conflitos
+                        )
+                        erros_planilha_set = set(erros_planilha_lista)
+                        ficarao_sem_set = set(erros_status_planilha) - erros_planilha_set
+                        sera_gerados_set = (
+                            set(df["EDUCANDO"].tolist()) - erros_planilha_set - ficarao_sem_set
+                        )
+                        st.info(
+                            "📊 Certificados a serem gerados: **"
+                            + str(len(sera_gerados_set))
+                            + "** · Sem status válido (ficarão sem): **"
+                            + str(len(ficarao_sem_set))
+                            + "** · Erro na planilha (não serão gerados): **"
+                            + str(len(erros_planilha_set))
+                            + "**"
+                        )
 
                     dados_planilhas.append({
                         "nome_arquivo": arquivo.name,
@@ -270,6 +372,12 @@ if arquivos_upload:
                         "fundos_disponiveis": fundos_disponiveis,
                         "conflitos": conflitos,
                         "erros_ch_total": erros_ch_total,
+                        "contagem": {
+                            "total": len(df),
+                            "sera_gerados": len(sera_gerados_set),
+                            "ficarao_sem": len(ficarao_sem_set),
+                            "erro_planilha": len(erros_planilha_set),
+                        },
                     })
 
                     st.success(f"✅ {arquivo.name}: {len(df)} registros carregados.")
@@ -279,70 +387,177 @@ if arquivos_upload:
 
 
 
+        st.markdown("---")
+        st.subheader("📤 Formato de saída")
+        formato_saida = st.radio(
+            "Como você deseja baixar os certificados?",
+            options=[
+                "PDF único com todos os certificados (um único arquivo)",
+                "Um arquivo .zip com um PDF para cada aluno",
+            ],
+            index=0,
+            horizontal=True,
+        )
+
         # Botão de geração
         if dados_planilhas and st.button("🚀 Gerar PDFs em Lote"):
             barra_progresso = st.progress(0)
             status_texto = st.empty()
 
-            zip_buffer = io.BytesIO()
-            total_geral = sum(len(p["df"]) for p in dados_planilhas)
+            # Buffers para os dois modos de saída
+            pdf_unico_writer = PdfWriter()
             contador = 0
 
-            with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                for plano in dados_planilhas:
-                    df = plano["df"]
-                    nome_base = os.path.splitext(plano["nome_arquivo"])[0]
-                    col_cc = plano["col_cc"]
-                    fundos_disp = plano["fundos_disponiveis"]
+            total_geral = sum(p["contagem"]["sera_gerados"] for p in dados_planilhas)
+            total_sem = sum(p["contagem"]["ficarao_sem"] for p in dados_planilhas)
+            total_erro = sum(p["contagem"]["erro_planilha"] for p in dados_planilhas)
 
-                    # Ordena por coluna escolhida (fallback EDUCANDO)
-                    if coluna_ordenacao in df.columns:
-                        df_ord = df.sort_values(
-                            by=coluna_ordenacao,
-                            key=lambda s: s.astype(str).str.strip().str.upper(),
-                            na_position="last",
-                            ignore_index=True,
-                        )
+            st.info(
+                "📊 Resumo do lote: **"
+                + str(total_geral)
+                + "** certificado(s) será(ão) gerado(s), **"
+                + str(total_sem)
+                + "** aluno(s) ficarão sem certificado (sem status válido) e **"
+                + str(total_erro)
+                + "** aluno(s) não serão gerados devido a erro(s) na planilha."
+            )
+
+            if total_geral == 0:
+                st.error(
+                    "❌ Nenhum aluno possui status válido. Pelo menos uma das colunas "
+                    "**SITUAÇÃO PROFISSIONALIZANTE** ou **SITUAÇÃO ESPORTE** deve conter: "
+                    "APROVADO, CONCLUINTE, CONCLUIU, PARTICIPANTE ou PARTICIPOU."
+                )
+                st.stop()
+
+            # Conjunto de alunos a pular: sem status válido ou com erro na planilha
+            alunos_para_pular = set()
+            for plano in dados_planilhas:
+                for nome in plano["conflitos"] + plano["erros_ch_total"]:
+                    alunos_para_pular.add(str(nome).strip())
+                for _, linha in plano["df"].iterrows():
+                    if not pdf_engine._tem_status_valido(linha):
+                        alunos_para_pular.add(str(linha["EDUCANDO"]).strip())
+
+            # Armazena os PDFs individuais para o pacote .zip consolidado
+            pdfs_individuais = []
+
+            for plano in dados_planilhas:
+                df = plano["df"]
+                nome_base = os.path.splitext(plano["nome_arquivo"])[0]
+                col_cc = plano["col_cc"]
+                fundos_disp = plano["fundos_disponiveis"]
+
+                # Ordena por coluna escolhida (fallback EDUCANDO)
+                if coluna_ordenacao in df.columns:
+                    df_ord = df.sort_values(
+                        by=coluna_ordenacao,
+                        key=lambda s: s.astype(str).str.strip().str.upper(),
+                        na_position="last",
+                        ignore_index=True,
+                    )
+                else:
+                    df_ord = df.sort_values(
+                        by="EDUCANDO",
+                        key=lambda s: s.astype(str).str.strip().str.upper(),
+                        na_position="last",
+                        ignore_index=True,
+                    )
+
+                for _, linha in df_ord.iterrows():
+                    nome_aluno = str(linha["EDUCANDO"]).strip()
+                    if nome_aluno in alunos_para_pular:
+                        continue
+                    if not pdf_engine._tem_status_valido(linha):
+                        continue
+
+                    status_texto.text(
+                        f"Renderizando ({contador+1}/{total_geral}): {nome_aluno} [{nome_base}]"
+                    )
+
+                    # Determina o fundo adequado com base no Centro de Custo
+                    caminho_fundo = None
+                    if col_cc:
+                        cc_valor = str(linha.get(col_cc, "")).strip()
+                        if cc_valor and cc_valor in fundos_disp:
+                            caminho_fundo = fundos_disp[cc_valor]
+
+                    pdf_gerado = pdf_engine.criar_certificado_em_memoria(
+                        linha, tamanho=tamanho_escolhido, caminho_fundo=caminho_fundo
+                    )
+                    pdf_bytes = pdf_gerado.getvalue()
+                    nome_arquivo_pdf = f"Certificado_{nome_aluno.replace(' ', '_')}.pdf"
+
+                    # ─── Modo: PDF único com todos os certificados ───
+                    if formato_saida == "PDF único com todos os certificados (um único arquivo)":
+                        pdf_unico_writer.append(io.BytesIO(pdf_bytes))
+
+                    # ─── Modo: Pacote .zip com um PDF por aluno ───
                     else:
-                        df_ord = df.sort_values(
-                            by="EDUCANDO",
-                            key=lambda s: s.astype(str).str.strip().str.upper(),
-                            na_position="last",
-                            ignore_index=True,
+                        prefixo = f"{nome_base}_" if len(dados_planilhas) > 1 else ""
+                        pdfs_individuais.append(
+                            {
+                                "nome": f"{prefixo}{nome_arquivo_pdf}",
+                                "dados": pdf_bytes,
+                            }
                         )
 
-                    for _, linha in df_ord.iterrows():
-                        nome_aluno = str(linha["EDUCANDO"]).strip()
-                        status_texto.text(
-                            f"Renderizando ({contador+1}/{total_geral}): {nome_aluno} [{nome_base}]"
-                        )
-
-                        # Determina o fundo adequado com base no Centro de Custo
-                        caminho_fundo = None
-                        if col_cc:
-                            cc_valor = str(linha.get(col_cc, "")).strip()
-                            if cc_valor and cc_valor in fundos_disp:
-                                caminho_fundo = fundos_disp[cc_valor]
-
-                        pdf_gerado = pdf_engine.criar_certificado_em_memoria(
-                            linha, tamanho=tamanho_escolhido, caminho_fundo=caminho_fundo
-                        )
-
-                        nome_zip = f"{nome_base}/Certificado_{nome_aluno.replace(' ', '_')}.pdf"
-                        zip_file.writestr(nome_zip, pdf_gerado.getvalue())
-
-                        contador += 1
-                        barra_progresso.progress(contador / total_geral)
+                    contador += 1
+                    barra_progresso.progress(contador / total_geral)
 
             status_texto.text("✨ Tudo pronto! O lote de certificados foi processado.")
             barra_progresso.empty()
 
-            st.download_button(
-                label="📥 Baixar Arquivo ZIP com Certificados",
-                data=zip_buffer.getvalue(),
-                file_name=f"certificados_grael_{tamanho_escolhido}.zip",
-                mime="application/zip",
-            )
+            # ─── Download conforme o formato escolhido ───
+            if formato_saida == "PDF único com todos os certificados (um único arquivo)":
+                # Nome do arquivo com base no(s) nome(s) da(s) planilha(s) enviada(s)
+                if len(arquivos_upload) == 1:
+                    nome_arquivo_saida = os.path.splitext(arquivos_upload[0].name)[0] + ".pdf"
+                else:
+                    nomes = [
+                        os.path.splitext(f.name)[0]
+                        for f in arquivos_upload[:3]
+                    ]
+                    sufixo = "..." if len(arquivos_upload) > 3 else ""
+                    nome_arquivo_saida = f"certificados_{'_'.join(nomes)}{sufixo}.pdf"
+
+                pdf_final_buffer = io.BytesIO()
+                pdf_unico_writer.write(pdf_final_buffer)
+                pdf_final_buffer.seek(0)
+
+                st.download_button(
+                    label="📥 Baixar PDF com Todos os Certificados",
+                    data=pdf_final_buffer.getvalue(),
+                    file_name=nome_arquivo_saida,
+                    mime="application/pdf",
+                )
+            else:
+                # Um único .zip consolidado com um PDF por aluno
+                if len(arquivos_upload) == 1:
+                    nome_zip_saida = os.path.splitext(arquivos_upload[0].name)[0] + ".zip"
+                else:
+                    nomes = [
+                        os.path.splitext(f.name)[0]
+                        for f in arquivos_upload[:3]
+                    ]
+                    sufixo = "..." if len(arquivos_upload) > 3 else ""
+                    nome_zip_saida = f"certificados_{'_'.join(nomes)}{sufixo}.zip"
+
+                zip_buffer = io.BytesIO()
+                with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for pdf_info in pdfs_individuais:
+                        zf.writestr(pdf_info["nome"], pdf_info["dados"])
+                zip_buffer.seek(0)
+
+                st.success(
+                    f"✅ {len(pdfs_individuais)} certificado(s) empacotado(s) em um único .zip!"
+                )
+                st.download_button(
+                    label="📥 Baixar ZIP com Todos os Certificados",
+                    data=zip_buffer.getvalue(),
+                    file_name=nome_zip_saida,
+                    mime="application/zip",
+                )
 
 
 

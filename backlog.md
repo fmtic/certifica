@@ -4,6 +4,70 @@ Registro cronológico das mudanças do projeto.
 
 ---
 
+## [2026-11-30] Nível opcional, ZIP único consolidado e robustez de colunas
+
+- **Nível opcional:** `_coletar_linhas()` não usa mais `'Básico'` como default — quando `NÍVEL` está vazia, a disciplina de esporte é impressa sem sufixo (ex.: "Vivência Náutica" em vez de "Vivência Náutica - Básico").
+- **ZIP único:** a opção "Um arquivo .zip com um PDF para cada aluno" agora gera **um único `.zip` consolidado** com um PDF por aluno (antes gerava um `.zip` por aluno com um botão de download cada). Com múltiplas planilhas, o nome do PDF dentro do ZIP é prefixado pelo nome da planilha para evitar colisão.
+- **`_coluna_contendo()` robusta:** passou a ignorar acentos, pontuação e quebras de linha e a aceitar as variações do `_normalizar_variacoes()` — `C.H TOTAL` agora casa com `C.H. TOTAL`, `CH TOTAL` e `CARGA HORARIA TOTAL`.
+- **`FINAL` colado:** `_normalizar_variacoes()` gera variações com `FINAL` sem espaço (`SITUAÇÃOFINAL ESP` ↔ `SITUAÇÃO FINAL ESP`), cobrindo planilhas com cabeçalho colado.
+- **Novos helpers em `app.py`:** `_extrair_ch_total()` e `_aluno_apto()`, usados pelos testes e disponíveis para sincronizar a regra de aptidão.
+- **Testes:** 4 novos casos (ESP sem/com NÍVEL, layout real da NIT, `SITUAÇÃOFINAL` colado). 41 testes passando.
+- **Validação com planilhas reais:** MGB-Conselho-2026-2 → 85 certificados; NIT-Conselho-2026-2 → 347 certificados (cabeçalhos curtos `SITUAÇÃO ESP`/`DISCIPLINA \nESP` reconhecidos pelo matching flexível).
+- **Esporte sem situação própria:** quando `SITUAÇÃO ESP` está vazia mas `SITUAÇÃO PROF` é válida, a linha de esporte (disciplina + educador + assinatura) passa a ser impressa abaixo da profissionalizante. Situação de esporte preenchida com valor inválido continua ignorada. Impacto na NIT: 57 alunos passam a exibir as duas linhas; MGB: sem impacto.
+
+---
+
+## [2026-11-30] Correção do fluxo de geração PDF Único e Pacote ZIP e robustez de cabeçalhos
+
+- **Causa corrigida:** Cabeçalhos com quebras de linha (`\n`), pontos e variações (como `C.H \nTOTAL`, `CENTRO \nDE CUSTO`, `C.H. TOTAL`, `CH TOTAL`, `CARGA HORARIA TOTAL`) causavam falha silenciosa na identificação de `C.H TOTAL`, gerando descarte de todos os alunos no loop (`contador = 0`).
+- **PDF Único:** Corrigido o problema onde o arquivo não abria quando gerado sem páginas. Agora há guarda de validação e o arquivo consolidado de múltiplas páginas é gerado corretamente com todas as páginas dos alunos aptos.
+- **Pacote ZIP:** A opção de arquivos individuais agora gera um pacote `.zip` consolidado contendo os PDFs individuais de todos os alunos aptos da turma, além de um expander para download individual direto em PDF, substituindo a criação incorreta de múltiplos zips unitários vazios.
+- **Sincronização 100% confiável:** Criada a função `_aluno_apto()` que padroniza e sincroniza a prévia visual da tela com o loop de geração de certificados, eliminando divergências de contagem, problemas com espaços nos nomes e conjuntos globais frágeis.
+- **Extração numérica resiliente:** `_extrair_ch_total()` e `_carga_horaria_total()` agora tratam números inteiros, floats, formatos com vírgula (ex.: `40,0`) e sufixos de texto (ex.: `40h`, `40 h`).
+- **Testes unitários:** Adicionados testes para variações de pontuação, quebra de linha, validação de aptidão e extração de carga horária. Testado com sucesso de ponta a ponta na planilha real `MGB-Conselho-2026-2.xlsx` (85 certificados gerados perfeitamente em ambos os modos).
+
+---
+
+## [2026-11-30] Ordem PROF acima de ESPORTE e geração parcial do lote
+
+- A tabela do certificado agora inclui **as duas modalidades** quando ambas têm status válido: a linha de `SITUAÇÃO PROFISSIONALIZANTE` (módulo + instrutor) é sempre impressa **acima** da linha de `SITUAÇÃO ESPORTE`. Antes, ESPORTE era descartado quando PROFISSIONALIZANTE era válido.
+- A linha de ESPORTE só é incluída quando sua situação também é válida; disciplina preenchida com situação vazia/inválida não gera linha.
+- Alunos sem status válido em nenhuma das duas colunas (`APROVADO`, `CONCLUINTE`, `CONCLUIU`, `PARTICIPANTE`, `PARTICIPOU`) agora são **ignorados individualmente**: o lote continua e gera os certificados dos demais. O resumo da planilha exibe um aviso com os nomes ignorados.
+- A comparação dos status continua sem diferenciar maiúsculas/minúsculas.
+- Corrigido o reconhecimento da grafia `PROFISSIONALZANTE` (sem o "I"), usada na planilha real em `DISCIPLINA PROFISSIONALZANTE`. Antes, a disciplina profissionalizante não era encontrada e a linha correspondente ficava ausente da tabela.
+- A validação de `C.H TOTAL` agora encontra cabeçalhos com quebra de linha (ex.: `C.H\nTOTAL`), evitando o erro falso de coluna não preenchida.
+- Com duas linhas na tabela, a altura das assinaturas passou a ser limitada à faixa da própria linha, evitando sobreposição com a linha profissionalizante acima.
+- Testes atualizados/adicionados para ordem PROF → ESPORTE, cabeçalhos reais da planilha, ESPORTE sem status válido e aluno sem nenhum status válido.
+
+---
+
+## [2026-11-30] Validação de status, matching flexível de colunas, nome do ZIP e correção C.H TOTAL
+
+- **Nova validação:** certificados não são gerados se nenhuma das colunas de situação (`SITUAÇÃO PROFISSIONALIZANTE` / `SITUAÇÃO ESPORTE`) tiver um valor válido de `STATUS_CERTIFICADO` (APROVADO, CONCLUINTE, CONCLUIU, PARTICIPANTE, PARTICIPOU). Alunos sem status válido são listados em erro e o lote é interrompido.
+- Corrigida validação de `C.H TOTAL` em `app.py`: a máscara anterior usava `ch_total_num.fillna(0) <= 0`, que convertia células vazias/não-numéricas para `0` e as flagava incorretamente como "valor ≤ 0". Agora separa duas condições:
+  - Células não preenchidas → erro "C.H TOTAL não preenchida"
+  - Valores numéricos ≤ 0 → erro "C.H TOTAL com valor igual a 0 ou menor"
+- Mensagens de erro separadas e mais descritivas para cada caso.
+- Nome do arquivo ZIP de saída agora usa o nome da(s) planilha(s) enviada(s) (ex: `turma_a.zip`) em vez do nome fixo `certificados_grael_{tamanho}.zip`. Quando há múltiplas planilhas, concatena até 3 nomes com sufixo `...` se houver mais de 3.
+- **Novo:** `_valor()` em `pdf_engine.py` agora aceita matching flexível de nomes de coluna:
+  - Tenta match exato primeiro
+  - Depois tenta variações removendo `FINAL`, expandindo abreviações (`PROF` → `PROFISSIONALIZANTE`, `ESP` → `ESPORTE`) e contraindo (`PROFISSIONALIZANTE` → `PROF`, `ESPORTE` → `ESP`)
+  - Isso permite usar colunas como `SITUAÇÃO PROFISSIONALIZANTE` e `SITUAÇÃO ESPORTE` (sem a palavra `FINAL`) no lugar de `SITUAÇÃO FINAL PROF` e `SITUAÇÃO FINAL ESP`
+- Nova função `_tem_status_valido()` em `pdf_engine.py` verifica se pelo menos uma coluna de situação tem status válido.
+- Adicionados 13 novos testes em `test_pdf_engine.py` cobrindo matching flexível e validação de status (28 testes passando no total).
+
+---
+
+## [2026-11-30] Correção na validação de C.H TOTAL e nome do ZIP baseado na planilha
+
+- Corrigida validação de `C.H TOTAL` em `app.py`: a máscara anterior usava `ch_total_num.fillna(0) <= 0`, que convertia células vazias/não-numéricas para `0` e as flagava incorretamente como "valor ≤ 0". Agora separa duas condições:
+  - Células não preenchidas → erro "C.H TOTAL não preenchida"
+  - Valores numéricos ≤ 0 → erro "C.H TOTAL com valor igual a 0 ou menor"
+- Mensagens de erro separadas e mais descritivas para cada caso.
+- Nome do arquivo ZIP de saída agora usa o nome da(s) planilha(s) enviada(s) (ex: `turma_a.zip`) em vez do nome fixo `certificados_grael_{tamanho}.zip`. Quando há múltiplas planilhas, concatena até 3 nomes com sufixo `...` se houver mais de 3.
+
+---
+
 ## [2026-11-30] Uso da coluna C.H TOTAL com validação de valores acima de 0
 
 - Adicionada coluna `C.H TOTAL` à estrutura esperada da planilha (documentada em `README.md`).

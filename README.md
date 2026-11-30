@@ -75,22 +75,29 @@ A planilha deve conter, no mínimo, as colunas abaixo:
 
 - EDUCANDO
 - DISCIPLINA PROF
-- SITUAÇÃO FINAL PROF
-- C.H PROF
+- SITUAÇÃO FINAL PROF (ou SITUAÇÃO PROFISSIONALIZANTE)
 - EDUCADOR PROF
 - TEXTO PROFISISONALIZANTE
 - DISCIPLINA ESPORTE
-- SITUAÇÃO FINAL ESP
-- C.H ESP
+- SITUAÇÃO FINAL ESP (ou SITUAÇÃO ESPORTE)
 - C.H TOTAL
 - EDUCADOR ESP
 - TEXTO ESPORTE
+- NÍVEL (opcional — usado apenas na linha de esporte; quando vazio, imprime somente o nome da disciplina, sem sufixo de nível)
+
+As colunas de situação (`SITUAÇÃO FINAL PROF` / `SITUAÇÃO FINAL ESP`) aceitam variações: com ou sem a palavra `FINAL`, e com abreviações (`PROF` ↔ `PROFISSIONALIZANTE`, `ESP` ↔ `ESPORTE`). Por exemplo, `SITUAÇÃO PROFISSIONALIZANTE` é reconhecido como equivalente a `SITUAÇÃO FINAL PROF`. A grafia `PROFISSIONALZANTE` (sem o "I") também é aceita, assim como cabeçalhos com quebra de linha.
 
 Também é recomendável manter o padrão de nomes sem acentos e com espaçamento consistente para evitar problemas de leitura.
 
 > A aplicação valida se as colunas de carga horária profissional e esportiva não foram preenchidas ao mesmo tempo na mesma linha.
 >
 > A coluna **C.H TOTAL** deve estar preenchida com valores acima de 0 para todos os educandos.
+>
+> **Status do certificado:** pelo menos uma das colunas `SITUAÇÃO PROFISSIONALIZANTE` ou `SITUAÇÃO ESPORTE` deve conter um dos valores válidos (sem diferenciar maiúsculas/minúsculas): `APROVADO`, `CONCLUINTE`, `CONCLUIU`, `PARTICIPANTE` ou `PARTICIPOU`. Alunos sem nenhum status válido são ignorados no lote (os demais certificados continuam sendo gerados).
+>
+> Quando o aluno tem status válido nas duas modalidades, o conteúdo de **PROFISSIONALIZANTE** é sempre impresso acima do conteúdo de **ESPORTE** na tabela (Módulos Cursados / Instrutor).
+>
+> Se a situação de **ESPORTE** estiver vazia mas a de **PROFISSIONALIZANTE** for válida, a linha de esporte ainda é impressa (com disciplina, educador e assinatura), desde que a disciplina esteja preenchida. Situação de esporte preenchida com valor inválido (ex.: EVADIDO) continua sendo ignorada.
 
 ---
 
@@ -115,4 +122,4 @@ Se o arquivo não existir, o sistema exibe apenas o nome do educador.
 
 - O fundo do certificado pode ser trocado pelo upload de uma nova imagem na interface.
 - O layout do texto e da tabela é calculado proporcionalmente ao tamanho da página escolhida.
-- Os PDFs são gerados em lote e disponibilizados para download em um arquivo ZIP.
+- Os certificados podem ser gerados e baixados em dois formatos: como um **PDF único consolidado** com todos os certificados em páginas sequenciais, ou como um **pacote ZIP único** contendo um PDF individual por aluno (útil para enviar a cada educando). O nome de cada PDF dentro do ZIP é prefixado com o nome da planilha quando há mais de uma enviada. O arquivo de saída é nomeado com base na(s) planilha(s) enviada(s) (ex: `turma_a.pdf` / `turma_a.zip`, ou `certificados_turma_a_turma_b...`).
