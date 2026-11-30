@@ -4,6 +4,15 @@ Registro cronológico das mudanças do projeto.
 
 ---
 
+## [2026-11-30] Uso da coluna C.H TOTAL com validação de valores acima de 0
+
+- Adicionada coluna `C.H TOTAL` à estrutura esperada da planilha (documentada em `README.md`).
+- `pdf_engine._carga_horaria_total()` agora lê exclusivamente da coluna `C.H TOTAL` (soma das cargas horárias), deixando de usar `C.H ESP` / `C.H PROF` como fallback.
+- `app.py` valida que `C.H TOTAL` esteja preenchida com valores acima de 0 para todos os educandos, exibindo erro caso contrário.
+- `README.md` atualizado com a nova coluna e a regra de validação.
+
+---
+
 ## [2026-11-27] Quebra de linha automática no texto de conclusão
 
 - Adicionada `_quebrar_linhas_texto()` em `pdf_engine.py`: insere quebras antes de "Programa" e antes de "Nº semestre" no texto de conclusão, gerando o layout de 3 linhas dos certificados modelo — sem necessidade de editar as planilhas.

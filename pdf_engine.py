@@ -306,17 +306,18 @@ def _carga_horaria_total(dados) -> str:
     """
     Retorna a string da carga horária total no formato 'Carga Horária Total: XXXh.'
 
-    Regra: usa C.H ESP se preenchido, senão C.H PROF.
-    As duas colunas nunca devem estar preenchidas simultaneamente na mesma linha
-    — essa validação é feita em app.py antes da geração.
+    Regra: usa a coluna C.H TOTAL, que já é a soma das cargas horárias.
+    O valor deve estar preenchido e ser maior que 0 — validação feita em app.py.
     """
-    ch_esp  = _valor(dados, 'C.H ESP')
-    ch_prof = _valor(dados, 'C.H PROF')
+    ch_total = _valor(dados, 'C.H TOTAL')
 
-    if _texto_preenchido(ch_esp):
-        valor = _texto(ch_esp).replace('.0', '')
-    elif _texto_preenchido(ch_prof):
-        valor = _texto(ch_prof).replace('.0', '')
+    if _texto_preenchido(ch_total):
+        valor = _texto(ch_total).replace('.0', '')
+        try:
+            if float(valor) <= 0:
+                return ''
+        except ValueError:
+            return ''
     else:
         return ''
 

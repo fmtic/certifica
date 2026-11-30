@@ -82,12 +82,15 @@ A planilha deve conter, no mínimo, as colunas abaixo:
 - DISCIPLINA ESPORTE
 - SITUAÇÃO FINAL ESP
 - C.H ESP
+- C.H TOTAL
 - EDUCADOR ESP
 - TEXTO ESPORTE
 
 Também é recomendável manter o padrão de nomes sem acentos e com espaçamento consistente para evitar problemas de leitura.
 
 > A aplicação valida se as colunas de carga horária profissional e esportiva não foram preenchidas ao mesmo tempo na mesma linha.
+>
+> A coluna **C.H TOTAL** deve estar preenchida com valores acima de 0 para todos os educandos.
 
 ---
 

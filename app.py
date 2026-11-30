@@ -217,6 +217,20 @@ if arquivos_upload:
                         )
                         conflitos = df.loc[mascara, 'EDUCANDO'].tolist()
 
+                    # Validação: C.H TOTAL deve estar preenchida com valores acima de 0
+                    col_ch_total = next((c for c in df.columns if 'C.H TOTAL' in c.upper()), None)
+                    erros_ch_total = []
+                    if col_ch_total:
+                        ch_total_num = pd.to_numeric(df[col_ch_total], errors='coerce')
+                        mascara_ch_total = (
+                            df[col_ch_total].isna()
+                            | (df[col_ch_total].astype(str).str.strip() == "")
+                            | (ch_total_num.fillna(0) <= 0)
+                        )
+                        erros_ch_total = df.loc[mascara_ch_total, 'EDUCANDO'].tolist()
+                    else:
+                        erros_ch_total = df['EDUCANDO'].tolist()
+
                     # Lista fundos disponíveis
                     fundos_disponiveis = {}
                     if os.path.isdir(pasta_modelos):
@@ -242,6 +256,12 @@ if arquivos_upload:
                                 + ", ".join(conflitos[:5])
                                 + ("..." if len(conflitos) > 5 else "")
                             )
+                        if erros_ch_total:
+                            st.error(
+                                "C.H TOTAL não preenchida ou com valor igual a 0 para: "
+                                + ", ".join(erros_ch_total[:5])
+                                + ("..." if len(erros_ch_total) > 5 else "")
+                            )
 
                     dados_planilhas.append({
                         "nome_arquivo": arquivo.name,
@@ -249,6 +269,7 @@ if arquivos_upload:
                         "col_cc": col_cc,
                         "fundos_disponiveis": fundos_disponiveis,
                         "conflitos": conflitos,
+                        "erros_ch_total": erros_ch_total,
                     })
 
                     st.success(f"✅ {arquivo.name}: {len(df)} registros carregados.")
