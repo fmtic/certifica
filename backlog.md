@@ -4,6 +4,17 @@ Registro cronológico das mudanças do projeto.
 
 ---
 
+## [2026-12-08] Validação de colunas obrigatórias e rebalanceamento do layout A5
+
+- **Colunas obrigatórias:** nova constante `COLUNAS_OBRIGATORIAS` e função `_colunas_ausentes()` em `app.py`. Ao ler cada planilha, a aplicação verifica a presença das 10 colunas mínimas do README (`EDUCANDO`, `C.H TOTAL`, disciplinas, situações, educadores e textos — `NÍVEL` segue opcional), aceitando as mesmas variações de nome do `pdf_engine`. Planilha incompleta é rejeitada individualmente com mensagem explícita, ex.: `❌ arquivo.xlsx: planilha incompleta — coluna(s) obrigatória(s) ausente(s): C.H TOTAL`. A verificação roda antes do `dropna`, evitando erro genérico quando `EDUCANDO` também está ausente.
+- **Causa do erro "Nenhum certificado válido foi gerado":** quando `C.H TOTAL` não existia, todos os alunos eram marcados como erro de planilha, nenhum PDF era gerado e a consolidação falhava com mensagem pouco clara. Agora a coluna ausente é reportada diretamente.
+- **Fontes maiores e proporcionais:** `_layout()` passou a definir fontes por faixa de altura da página — corpo do texto e tabela aumentaram em todos os formatos (A5, A4/Carta, A3), mantendo proporcionalidade.
+- **Layout A5 reequilibrado:** no tier `H < 500` os espaçamentos verticais foram ampliados (`y_txt_step`, `gap_txt_tab`, `row_h` 0,068→0,095·H, `gap_tab_ch`) e os limites de assinatura aumentados (`sig_max_w` 0,120→0,135·W, `sig_max_h` 0,078→0,110·H), distribuindo o conteúdo na página e dando altura real às linhas da tabela.
+- **Assinaturas nas linhas seguintes:** em `_draw_table()`, a assinatura das linhas após a primeira agora pode ocupar o espaço acima da linha até logo abaixo do nome do instrutor anterior (antes só a primeira linha usava o espaço do cabeçalho). Isso eliminava o achatamento — a segunda assinatura saía com ~9 pt de altura; agora sai com proporção correta (~20 pt).
+- **Testes:** `test_fontes_por_formato` atualizado com os novos valores de fonte; 48 testes passando.
+
+---
+
 ## [2026-11-30] Nível opcional, ZIP único consolidado e robustez de colunas
 
 - **Nível opcional:** `_coletar_linhas()` não usa mais `'Básico'` como default — quando `NÍVEL` está vazia, a disciplina de esporte é impressa sem sufixo (ex.: "Vivência Náutica" em vez de "Vivência Náutica - Básico").

@@ -11,6 +11,36 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pdf_engine  # noqa: E402
 
 
+class TestLayoutFontes:
+    """Garante tamanhos maiores sem alterar a geometria dos formatos."""
+
+    def test_fontes_por_formato(self):
+        formatos = {
+            'A3': (pdf_engine.landscape(pdf_engine.A3), (48, 23, 21)),
+            'A4': (pdf_engine.landscape(pdf_engine.A4), (34, 16, 15)),
+            'A5': (pdf_engine.landscape(pdf_engine.A5), (24, 12, 14)),
+            'Carta': (pdf_engine.landscape(pdf_engine.LETTER), (35, 16, 15)),
+        }
+
+        for tamanho, (page_size, esperado) in formatos.items():
+            w, h = page_size
+            layout = pdf_engine._layout(w, h)
+            atual = (
+                layout['font_nome_max'],
+                layout['font_corpo'],
+                layout['font_tc'],
+            )
+            assert atual == esperado, f'{tamanho}: {atual} != {esperado}'
+
+    def test_layout_nao_muda_posicoes_verticais_existentes(self):
+        w, h = pdf_engine.landscape(pdf_engine.A4)
+        layout = pdf_engine._layout(w, h)
+
+        assert layout['y_nome'] == h * 0.790 + h * 0.016
+        assert layout['row_h'] == h * 0.068
+        assert layout['gap_txt_tab'] == h * 0.040
+
+
 class TestStatusValido:
     """Testes para validação de status de certificado."""
 
@@ -483,3 +513,43 @@ def test_import_app():
     assert app.LIMITE_FUNDO_MB == 1
     assert hasattr(app, 'LIMITE_FUNDOS')
     assert app.LIMITE_FUNDOS == 5
+
+
+def test_pdf_unico_rejeita_lista_vazia():
+    """Não deve permitir a criação de um PDF consolidado sem páginas."""
+    try:
+        pdf_engine.criar_pdf_unico_em_memoria([])
+    except ValueError:
+        return
+    raise AssertionError('Lista vazia deveria gerar ValueError')
+
+
+def test_pdf_unico_rejeita_pdf_sem_paginas():
+    """Não deve permitir consolidar um PDF vazio."""
+    writer = pdf_engine.PdfWriter()
+    buffer = __import__('io').BytesIO()
+    writer.write(buffer)
+
+    try:
+        pdf_engine.criar_pdf_unico_em_memoria([buffer.getvalue()])
+    except ValueError:
+        return
+    raise AssertionError('PDF vazio deveria gerar ValueError')
+
+
+def test_pdf_unico_consolida_certificados_validos():
+    """O PDF consolidado deve conter todas as páginas dos certificados."""
+    linha = pd.Series({
+        'EDUCANDO': 'Aluno Teste',
+        'DISCIPLINA PROF': 'Informática',
+        'SITUAÇÃO FNAL PROF': 'Concluinte',
+        'EDUCADOR PROF': 'Prof. João',
+        'C.H TOTAL': 40,
+    })
+
+    primeiro = pdf_engine.criar_certificado_em_memoria(linha, 'A4').getvalue()
+    segundo = pdf_engine.criar_certificado_em_memoria(linha, 'A5').getvalue()
+    consolidado = pdf_engine.criar_pdf_unico_em_memoria([primeiro, segundo])
+
+    from pypdf import PdfReader
+    assert len(PdfReader(consolidado).pages) == 2

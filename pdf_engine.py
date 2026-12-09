@@ -58,8 +58,42 @@ def _layout(W: float, H: float) -> dict:
     # Proporção das 2 colunas dentro da tabela (Módulos Cursados | Instrutor(a))
     col_w = [table_w * 0.550, table_w * 0.450]
 
-    # Fonte máxima do nome: proporcional à altura (cap em 48, mín em 15)
-    font_nome_max = max(15, min(48, int(H * 0.054)))
+    # Fonte máxima do nome: proporcional à altura (cap em 48, mín em 15).
+    # Os ajustes são graduais para evitar ultrapassar limites em páginas menores.
+    # No A5 a página é baixa: os espaçamentos verticais são ampliados para
+    # distribuir o conteúdo e dar altura suficiente às linhas da tabela
+    # (onde ficam as assinaturas dos instrutores).
+    if H < 500:
+        font_nome_max = 24
+        font_corpo = 12
+        font_tabela = 14
+        y_txt_step_f  = 0.040
+        gap_txt_tab_f = 0.050
+        row_h_f       = 0.095
+        gap_tab_ch_f  = 0.070
+        sig_max_w_f   = 0.135
+        sig_max_h_f   = 0.110
+    elif H < 620:
+        font_nome_max = 35 if H > 600 else 34
+        font_corpo = 16
+        font_tabela = 15
+        y_txt_step_f  = 0.034
+        gap_txt_tab_f = 0.040
+        row_h_f       = 0.068
+        gap_tab_ch_f  = 0.055
+        sig_max_w_f   = 0.120
+        sig_max_h_f   = 0.078
+    else:
+        font_nome_max = 48
+        font_corpo = 23
+        font_tabela = 21
+        y_txt_step_f  = 0.034
+        gap_txt_tab_f = 0.040
+        row_h_f       = 0.068
+        gap_tab_ch_f  = 0.055
+        sig_max_w_f   = 0.120
+        sig_max_h_f   = 0.078
+
     content_shift_y = H * 0.016
 
     return {
@@ -70,22 +104,22 @@ def _layout(W: float, H: float) -> dict:
 
         # Texto de conclusão
         'y_txt_start':   H * 0.722 + content_shift_y,
-        'y_txt_step':    H * 0.034,
-        'font_corpo':    max(9, int(H * 0.024)),
+        'y_txt_step':    H * y_txt_step_f,
+        'font_corpo':    font_corpo,
 
         # Tabela
         'table_left':    (W - table_w) / 2,
         'col_w':         col_w,
-        'font_th':       max(8, int(H * 0.021)),
-        'font_tc':       max(8, int(H * 0.021)),
-        'row_h':         H * 0.068,
-        'sig_max_w':     W * 0.107,
-        'sig_max_h':     H * 0.064,
+        'font_th':       font_tabela,
+        'font_tc':       font_tabela,
+        'row_h':         H * row_h_f,
+        'sig_max_w':     W * sig_max_w_f,
+        'sig_max_h':     H * sig_max_h_f,
         'sig_name_gap':   max(3, H * 0.008),
-        'gap_txt_tab':   H * 0.040,
+        'gap_txt_tab':   H * gap_txt_tab_f,
 
         # Linha de carga horária total
-        'gap_tab_ch':    H * 0.055,
+        'gap_tab_ch':    H * gap_tab_ch_f,
 
         # Fonte adaptativa do nome
         'font_nome_max': font_nome_max,
@@ -332,8 +366,9 @@ def _draw_table(c: canvas.Canvas, linhas: list, y_top: float, lyt: dict,
             nome_y = mid - font_nome * 0.15
             sig_bottom = nome_y + font_nome + sig_name_gap - 6.0
             # A assinatura fica dentro da faixa da própria linha. Na primeira
-            # linha é permitido ocupar também o espaço até o cabeçalho.
-            sig_top_limite = y + 2
+            # linha é permitido ocupar também o espaço até o cabeçalho; nas
+            # demais, até logo abaixo do nome do instrutor da linha anterior.
+            sig_top_limite = y + row_h / 2 - font_tc * 0.8
             if y == y_top - sep:
                 sig_top_limite = y_top + font_th * 1.00
             sig_h_disponivel = max(1, sig_top_limite - sig_bottom)
@@ -610,5 +645,39 @@ def criar_certificado_em_memoria(dados_aluno,
     writer.add_page(pg)
     buf_final = io.BytesIO()
     writer.write(buf_final)
+    buf_final.seek(0)
+    return buf_final
+
+
+def criar_pdf_unico_em_memoria(pdfs: list[bytes]) -> io.BytesIO:
+    """Consolida PDFs válidos em um único arquivo e impede saída vazia."""
+    if not pdfs:
+        raise ValueError('Nenhum certificado válido foi gerado.')
+
+    writer = PdfWriter()
+    paginas_adicionadas = 0
+
+    for indice, pdf_bytes in enumerate(pdfs, start=1):
+        if not pdf_bytes:
+            raise ValueError(f'O certificado {indice} não contém dados.')
+
+        pdf_buffer = io.BytesIO(pdf_bytes)
+        reader = PdfReader(pdf_buffer)
+        if not reader.pages:
+            raise ValueError(f'O certificado {indice} não contém páginas.')
+
+        writer.append(pdf_buffer)
+        paginas_adicionadas += len(reader.pages)
+
+    if paginas_adicionadas == 0:
+        raise ValueError('Nenhum certificado válido foi gerado.')
+
+    buf_final = io.BytesIO()
+    writer.write(buf_final)
+    buf_final.seek(0)
+
+    if len(PdfReader(buf_final).pages) != paginas_adicionadas:
+        raise ValueError('Falha ao validar o PDF consolidado.')
+
     buf_final.seek(0)
     return buf_final

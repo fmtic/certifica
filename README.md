@@ -9,6 +9,7 @@ O Certifica é uma ferramenta em Python para gerar certificados em lote a partir
 - Upload de imagem de fundo diretamente pela interface do Streamlit.
 - Escolha do tamanho da página em modo paisagem: A3, A4, A5 ou Carta.
 - Leitura automática da planilha e validação de inconsistências nas colunas de carga horária.
+- Validação de colunas obrigatórias: planilhas incompletas são rejeitadas com mensagem indicando exatamente quais colunas faltam.
 - Geração de certificados individuais em lote e download em arquivo ZIP.
 - Inserção automática de assinatura quando existe uma imagem correspondente na pasta de assinaturas.
 - Ajuste automático de posicionamento do texto e da tabela para melhor aproveitamento do espaço do certificado.
@@ -71,7 +72,7 @@ A interface será aberta em http://localhost:8501.
 
 ## 📊 Estrutura esperada da planilha
 
-A planilha deve conter, no mínimo, as colunas abaixo:
+A planilha deve conter, no mínimo, as colunas abaixo. Se alguma estiver ausente, a planilha é rejeitada e a aplicação exibe uma mensagem listando as colunas faltantes (o restante do lote, se houver outras planilhas válidas, continua normalmente):
 
 - EDUCANDO
 - DISCIPLINA PROF
@@ -121,5 +122,5 @@ Se o arquivo não existir, o sistema exibe apenas o nome do educador.
 ## 🧩 Observações
 
 - O fundo do certificado pode ser trocado pelo upload de uma nova imagem na interface.
-- O layout do texto e da tabela é calculado proporcionalmente ao tamanho da página escolhida.
+- O layout do texto e da tabela é calculado proporcionalmente ao tamanho da página escolhida, com fontes e espaçamentos ajustados por formato (A5, A4/Carta e A3). No A5, as linhas da tabela são mais altas para acomodar as assinaturas em tamanho legível.
 - Os certificados podem ser gerados e baixados em dois formatos: como um **PDF único consolidado** com todos os certificados em páginas sequenciais, ou como um **pacote ZIP único** contendo um PDF individual por aluno (útil para enviar a cada educando). O nome de cada PDF dentro do ZIP é prefixado com o nome da planilha quando há mais de uma enviada. O arquivo de saída é nomeado com base na(s) planilha(s) enviada(s) (ex: `turma_a.pdf` / `turma_a.zip`, ou `certificados_turma_a_turma_b...`).
